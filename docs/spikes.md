@@ -21,7 +21,18 @@ Time a Gungnir release build on GitHub-hosted Windows runners. Blacksmith only i
 
 ## Composition spike (G3)
 
-An eframe window showing one Servo WebView and one CEF OSR view from a separate process, side by side. Pending.
+**Part 1 (CPU frames): works**, 2026-12-15. One window shows Gungnir and CEF side by side, both rendering the same Wikipedia article.
+
+| Item | Result |
+|---|---|
+| Host | `odin-spike` on Gungnir branch `spike/composition` (`ports/odin-spike`). It follows servoshell's pattern: winit window, `WindowRenderingContext` (ANGLE), Servo drawing into an `OffscreenRenderingContext` blitted by an `egui_glow` paint callback. It uses `EguiGlow` directly, not eframe, because Servo needs to own the GL context |
+| Fallback | `spikes/odin-fallback` in this repo: a standalone exe on `cef` 158.1.1 (CEF 158.0.7, Chromium 158), windowless rendering, `no_sandbox`. It writes each `OnPaint` BGRA frame (800×600) to stdout; the host uploads it as an egui texture. Closing stdin ends the process |
+| Build | Fallback: 2 min 15 s clean (the `cef-dll-sys` build downloads CEF). Host: Servo crates rebuilt for the spike's feature set (several minutes), then 5 s incremental |
+| Memory | Host 268 MB working set; fallback 6 processes, 322 MB in total |
+| Lifecycle | Killing the host left no fallback processes behind |
+| Not covered | Input forwarding (mouse, keyboard) to either view, resizing the CEF view, and GPU sharing. CPU frames copy about 1.9 MB per frame through a pipe |
+
+**Part 2 (GPU sharing): pending.** CEF accelerated OSR (`shared_texture_enabled`) hands over a D3D11 shared texture handle. Servo's GL runs on ANGLE (D3D11), so the next step is importing that handle with ANGLE's `EGL_ANGLE_d3d_texture_client_buffer` and drawing it as a GL texture in the same egui pass. That would remove the per-frame copy.
 
 ## Sandbox spike (G2, G9)
 
