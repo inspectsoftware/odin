@@ -1,35 +1,45 @@
 # Phase 0 spike results
 
-Plan: `master-plans/2026-12-15-odin-browser.md`, Phase 0.
+Plan: `master-plans/2026-12-15-odin-gungnir.md`, Phase 0. The Phase 5 roadmap is re-estimated from these numbers.
 
-## Local build (U12, P7)
+## Gungnir build (G1, P17)
 
 | Item | Result |
 |---|---|
-| Date | 2026-12-15 |
 | Machine | Reference dev laptop: 8 cores, 16 threads, about 15 GB RAM, Windows 10 |
-| MozillaBuild | 4.2.1 (installer signed by Mozilla Corporation, SHA-256 `8EF5B3D2087E4867DC75BF19F5E62F12E917F518239415723CC70896B6F1E3D8`) |
-| Source | `C:\odin\src`, shallow clone of tag `FIREFOX_162_0_1_RELEASE`, commit `ce6adfe35a9021167733ceda961c17a59df8928b`, 4.4 GB working tree |
-| Bootstrap | `./mach --no-interactive bootstrap --application-choice=browser` succeeded. mach downloads its own clang, Rust dist toolchain, NSIS and VS/Windows SDK packages into `%USERPROFILE%\.mozbuild` (`vs`, `windows-rs`, `winappsdk-*`), so the local VS 2022 Build Tools are not used |
-| mozconfig | `--enable-application=browser`, `--with-ccache=sccache`, `--disable-lto`, objdir `obj-odin` |
+| Fork | `inspectsoftware/gungnir` from `servo/servo` v0.9.0: pending |
+| Source | `C:\odin\gungnir` (no spaces in the path) |
+| Toolchain | Rust 1.99.1 (pinned by `rust-toolchain.toml`), VS 2022 with C++ ATL for v143, LLVM, CMake, Ninja, uv, GStreamer 1.22.8, moztools 4.0 via `mach bootstrap` |
 | Build time | pending |
 | Peak RAM | pending |
 | Launches | pending |
 
-Helper: `C:\odin\mb.ps1 -Command '<cmd>' [-Log file]` runs a command inside the MozillaBuild environment from `C:\odin\src`.
+## CI build (G1, A11)
 
-## CI build on Blacksmith (U2, U3)
+Time a Gungnir release build on GitHub-hosted Windows runners. Blacksmith only if it doesn't fit. Pending.
 
-Pending. Needs the owner's Blacksmith account and a public repository (`docs/phase0-owner-steps.md` §2–3).
+## Composition spike (G3)
 
-## SignPath (U4)
+An eframe window showing one Servo WebView and one CEF OSR view from a separate process, side by side. Pending.
 
-Pending owner application (§4).
+## Sandbox spike (G2, G9)
 
-## Name and domain (U8, A3)
+A Servo content process under LPAC, a job object and Win32k lockdown. Record what breaks and which mitigation masks windows-rs lacks. Pending.
 
-Registry lookups done; legal search and registration pending (§1).
+## Crawler spike and baseline (G8, G12)
 
-## Safe Browsing key (U7), Sentry (U11), Mozilla reply (U5, U16)
+Stock Servo 0.9 WebDriver against 20 sites, then the first full run on the pinned CrUX top-1k snapshot. Pending.
 
-Pending owner steps §5–7.
+| Item | Result |
+|---|---|
+| WebDriver gaps | pending |
+| CrUX snapshot | pending |
+| Baseline pass rate | pending |
+
+## Owner steps (G14)
+
+See `docs/phase0-owner-steps.md`. Pending.
+
+## Superseded: Gecko build
+
+The Firefox 162.0.1 build under the earlier Gecko plan (`master-plans/2026-12-15-odin-browser.md`) was stopped on 2026-12-15 when the engine changed to Gungnir. No build metrics were recorded.

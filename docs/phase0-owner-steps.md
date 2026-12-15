@@ -1,8 +1,8 @@
 # Phase 0: steps only the owner can do
 
-These need your own accounts, payments, signatures or emails. Each step names the plan item it closes (`master-plans/2026-12-15-odin-browser.md`).
+These need your own accounts, payments, signatures or emails. They close the plan's open item G14 (`master-plans/2026-12-15-odin-gungnir.md`).
 
-## 1. Name and domain (U8, A3)
+## 1. Name and domain
 
 Registry lookups on 2026-12-15 (RDAP, HTTP 404 = not registered):
 
@@ -33,17 +33,10 @@ What to do:
 
 Created 2026-12-15: https://github.com/inspectsoftware/odin (public, MPL-2.0).
 
-- Create a **public** repository for Odin. Public is required because SignPath needs an open-source repo and standard runners are free only for public repos.
 - Turn on 2FA for every account with write access (SignPath requires it).
-- Claude can run `git init` here and push once you name the repository.
+- Gungnir gets its own public fork, `inspectsoftware/gungnir`. Claude can create it with `gh` when you say so.
 
-## 3. Blacksmith (U2, U3)
-
-1. Sign up at blacksmith.sh with GitHub and install the Blacksmith GitHub App on the Odin repository only.
-2. Set a spending limit. The plan's estimate is $10–25 a month, and the free tier is 3,000 two-vCPU minutes a month.
-3. Tell Claude when it's done. Claude will then write the CI spike workflow, which cross-compiles unmodified Firefox 162.0.1 for Windows.
-
-## 4. SignPath Foundation (U4)
+## 3. SignPath Foundation
 
 1. Apply at signpath.org/apply. Requirements:
    - An OSI-approved license (MPL-2.0).
@@ -51,39 +44,32 @@ Created 2026-12-15: https://github.com/inspectsoftware/odin (public, MPL-2.0).
    - A fully automated build.
    - MFA for everyone.
    - A published code-signing policy.
-2. In the application, ask: *"Our release binaries are built by GitHub Actions workflows running on Blacksmith runners (third-party hosted runners). Is that acceptable for origin verification, or must the signed artifact come from a GitHub-hosted runner?"*
+2. In the application, ask: *"Our release binaries are built by GitHub Actions on GitHub-hosted Windows runners, or on Blacksmith runners if the build outgrows them. Are artifacts from third-party hosted runners acceptable for origin verification?"*
 3. Record the answer in `docs/spikes.md`.
 
-## 5. Google Safe Browsing key (U7)
+## 4. Google Safe Browsing key
 
 1. In Google Cloud Console, create a project named "Odin", enable the **Safe Browsing API**, and create an API key.
 2. Restrict the key to the Safe Browsing API.
-3. Read the terms shown and note the default quota.
-4. Store the key outside the repo, at `C:\odin\keys\safebrowsing.key`. It goes into builds through `--with-google-safebrowsing-api-keyfile`. **Never commit it.**
+3. Read the terms shown and note the default quota. Odin stays donations-only, so the non-commercial terms apply.
+4. Store the key outside the repo, at `C:\odin\keys\safebrowsing.key`. The release build reads it from there. **Never commit it.**
 
-## 6. Sentry (U11)
+## 5. Sentry
 
 1. Create a Sentry organization with data storage in the **EU** region, then a project with platform "Native" named `odin`.
 2. Check that the plan you're on accepts minidump uploads and how many events a month it includes.
 3. Copy the project's **Minidump endpoint** URL into `C:\odin\keys\sentry-minidump-url.txt`. Never commit it.
 
-## 7. Email to Mozilla (U5, U16)
+## 6. Cloudflare Browser Developer Program
 
-Mozilla lists its trademark contact on mozilla.org/foundation/trademarks/. Draft for you to edit and send:
+Cloudflare challenges (Turnstile) don't pass on Servo today (issue #34320). Apply to the program announced at https://blog.cloudflare.com/announcing-the-cloudflare-browser-developer-program so Odin has a contact before the compatibility campaign. Record the reply in `docs/spikes.md`.
 
-> Subject: Firefox fork "Odin": use of AMO, Remote Settings and Shavar; attribution wording
->
-> Hello,
->
-> I am building Odin, a free, open-source (MPL-2.0), non-commercial browser for Windows based on Firefox Release source code. It carries its own name and branding, with no Mozilla trademarks.
->
-> Two questions:
-> 1. Odin keeps Firefox's security infrastructure. It would fetch add-ons and add-on updates from addons.mozilla.org, Remote Settings collections (CRLite, certificate and add-on blocklists) from firefox.settings.services.mozilla.com, and tracking-protection lists from the Shavar service, like other Firefox-based browsers do. Is that acceptable to Mozilla, and are there usage limits or conditions we should respect?
-> 2. May the About dialog say "Based on Mozilla Firefox source code", with a link to our source, under your trademark guidelines?
->
-> Thank you,
-> <your name>
+## 7. Blacksmith (only if needed)
+
+Skip unless the CI spike shows GitHub-hosted runners can't build Gungnir (A11). Then:
+1. Sign up at blacksmith.sh with GitHub and install the Blacksmith GitHub App on the Gungnir and Odin repositories only.
+2. Set a spending limit.
 
 ## When you're done
 
-Tell Claude which of steps 1–7 are finished. Claude records them in `docs/spikes.md` and starts the matching work: domain into the update URL, the CI spike, key paths in the mozconfig.
+Tell Claude which steps are finished. Claude records them in `docs/spikes.md` and starts the matching work: the domain goes into the update URL, the key paths into the release build, and the CI spike onto the chosen runners.
