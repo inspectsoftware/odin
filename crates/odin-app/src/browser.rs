@@ -399,6 +399,7 @@ pub struct Browser {
     pub find: crate::find::Find,
     pub covered: Vec<Rect>,
     pub fonts: Fonts,
+    pub logo: Option<TextureHandle>,
     pub marks: Option<(TextureHandle, TextureHandle)>,
     pub private: bool,
     pub test: bool,
@@ -665,6 +666,7 @@ impl Browser {
             egui.egui_winit.egui_input_mut().focused = true;
         }
         egui.egui_ctx.options_mut(|options| options.zoom_with_keyboard = false);
+        let logo = mark(&egui.egui_ctx, "logo", include_bytes!("../assets/logo.png"));
         let marks = mark(&egui.egui_ctx, "mark-small", include_bytes!("../assets/mark-small.png"))
             .zip(mark(&egui.egui_ctx, "mark-large", include_bytes!("../assets/mark-large.png")));
 
@@ -709,6 +711,7 @@ impl Browser {
             find: crate::find::Find::default(),
             covered: Vec::new(),
             fonts: Fonts::default(),
+            logo,
             marks,
             private: options.private,
             test: options.test,

@@ -867,7 +867,10 @@ impl Browser {
             let side = if left { take_left(&mut rest, 34.0 * k) } else { take_right(&mut rest, 34.0 * k) };
             drawn.bars.push((Bar::Side, side));
             drawn.grips.push((Bar::Side, pos2(side.center().x, side.min.y + 4.0 * k)));
-            self.paint_mark(ui, pos2(side.center().x, side.min.y + grip * 0.7 + 12.0 * k), 16.0 * k, look.accent);
+            if let Some(logo) = &self.logo {
+                let center = pos2(side.center().x, side.min.y + grip * 0.7 + 12.0 * k);
+                draw::mark(ui, logo, Rect::from_center_size(center, vec2(19.0 * k, 19.0 * k)), Color32::WHITE);
+            }
             let step = 22.0 * k * shape.density;
             let shown = visible(worn, false);
             let panels: Vec<_> = self.settings.panels.iter().take(4).collect();

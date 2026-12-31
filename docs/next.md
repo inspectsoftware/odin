@@ -26,4 +26,4 @@ In the order in which it should be done. The plan for 1.0 is `master-plans/2026-
 ## The work itself
 
 13. **Checks on each pull request**: `cargo check`, clippy, and the tests of the small crates. The engine takes too long for a free runner, so it needs a cache or a runner of its own.
-14. **Test what nobody tested**: the wizard pages of the installer, its question about deleting data, and page containers with third-party antivirus programs.
+14. **Test what nobody tested**: the question of the uninstaller about deleting data, and page containers with third-party antivirus programs.

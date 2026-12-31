@@ -1,4 +1,4 @@
-use egui::{Image, Rect, ScrollArea, Sense, Ui, UiBuilder, pos2, vec2};
+use egui::{Color32, Rect, ScrollArea, Sense, Ui, UiBuilder, pos2, vec2};
 use odin_lang::t;
 use odin_mods::SideItem;
 
@@ -19,9 +19,8 @@ impl Browser {
         if menu.hovered() {
             ui.painter().rect_filled(mark, look.small_corners(), look.hover);
         }
-        if let Some((small, _)) = &self.marks {
-            let place = Rect::from_center_size(mark.center(), vec2(22.0, 22.0));
-            Image::from_texture((small.id(), place.size())).tint(look.accent).paint_at(ui, place);
+        if let Some(logo) = &self.logo {
+            draw::mark(ui, logo, Rect::from_center_size(mark.center(), vec2(26.0, 26.0)), Color32::WHITE);
         }
         menu.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t("Menu")));
         ring(ui, &look, &menu);

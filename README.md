@@ -1,3 +1,5 @@
+<img src="crates/odin-app/assets/logo.png" alt="" width="128" height="128">
+
 # Odin
 
 The browser built for those who want a safe internet.

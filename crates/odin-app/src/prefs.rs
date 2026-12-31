@@ -376,8 +376,8 @@ impl Browser {
         let look = self.look;
         heading(ui, t("About"));
         ui.horizontal(|ui| {
-            if let Some((small, _)) = &self.marks {
-                ui.add(Image::from_texture((small.id(), vec2(36.0, 36.0))).tint(look.accent));
+            if let Some(logo) = &self.logo {
+                ui.add(Image::from_texture((logo.id(), vec2(44.0, 44.0))));
             }
             ui.vertical(|ui| {
                 ui.label(RichText::new("Odin").font(FontId::new(16.0, fonts::strong())));
