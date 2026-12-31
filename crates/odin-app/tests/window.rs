@@ -3,6 +3,7 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -483,6 +484,118 @@ fn a_dead_page_of_the_history_does_not_touch_the_page_in_front() {
     odin.key("alt+ArrowLeft");
     odin.until("the lost page loads again", title_is("Keeper"));
     odin.until_script("String(window.kept)", "undefined");
+    odin.quit();
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+type Log = Arc<Mutex<Vec<String>>>;
+
+fn serve_cookies() -> (u16, Log) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let log = Log::default();
+    let heads = log.clone();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().map_while(Result::ok) {
+            let heads = heads.clone();
+            std::thread::spawn(move || {
+                let head: Vec<String> = BufReader::new(&stream).lines().map_while(Result::ok).take_while(|line| !line.is_empty()).collect();
+                let head = head.join("\n").to_lowercase() + "\n";
+                let path = head.split(' ').nth(1).unwrap_or_default().to_owned();
+                let for_localhost = head.contains("\nhost: localhost");
+                heads.lock().unwrap().push(head);
+                let (own, other) = (format!("http://127.0.0.1:{port}"), format!("http://localhost:{port}"));
+                let rune = if for_localhost { "other" } else { "own" };
+                let (status, more, body) = match path.as_str() {
+                    "/start" => ("200 OK", format!("Set-Cookie: rune={rune}; Max-Age=9999"), "<!doctype html><title>Start</title>".to_owned()),
+                    "/plain" => ("200 OK", "Cache-Control: no-store".to_owned(), "<!doctype html><title>Plain</title>".to_owned()),
+                    "/mixed" => (
+                        "200 OK",
+                        "Cache-Control: no-store".to_owned(),
+                        format!(
+                            "<!doctype html><title>Mixed</title><img src='{other}/pixel'><img src='/hop'><script>new WebSocket('ws://localhost:{port}/socket');\
+                             new WebSocket('ws://127.0.0.1:{port}/own-socket');fetch('{other}/data',{{credentials:'include'}}).catch(()=>0).then(()=>window.done='all')</script>"
+                        ),
+                    ),
+                    "/favicon.ico" => ("404 Not Found", "Cache-Control: no-store".to_owned(), String::new()),
+                    "/hop" => ("302 Found", format!("Location: {other}/back"), String::new()),
+                    "/away" => ("302 Found", format!("Location: {other}/plain"), String::new()),
+                    "/back" => ("302 Found", format!("Location: {own}/last"), String::new()),
+                    _ => ("200 OK", "Set-Cookie: spy=eye; Max-Age=9999\r\nCache-Control: no-store".to_owned(), String::new()),
+                };
+                let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: text/html\r\n{more}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            });
+        }
+    });
+    (port, log)
+}
+
+fn asked(log: &Log, path: &str) -> String {
+    let start = Instant::now();
+    loop {
+        if let Some(head) = log.lock().unwrap().iter().rev().find(|head| head.split(' ').nth(1) == Some(path)) {
+            return head.clone();
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "{path} was never asked for");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+#[test]
+fn other_sites_get_no_cookies_but_the_signal() {
+    let (port, log) = serve_cookies();
+    let (own, other) = (format!("http://127.0.0.1:{port}"), format!("http://localhost:{port}"));
+    let folder = profile("cookies");
+    let mut odin = Odin::start(&folder);
+    for (site, rune) in [(&other, "rune=other"), (&own, "rune=own")] {
+        odin.ask(json!({ "do": "open", "text": format!("{site}/start") }));
+        odin.until("the cookie is set", title_is("Start"));
+        odin.ask(json!({ "do": "open", "text": format!("{site}/plain") }));
+        odin.until("the next page opens", title_is("Plain"));
+        assert!(asked(&log, "/plain").contains(rune));
+        log.lock().unwrap().clear();
+    }
+
+    odin.ask(json!({ "do": "open", "text": format!("{own}/mixed") }));
+    odin.until_page("window.done", "all");
+    for path in ["/pixel", "/data", "/back", "/socket"] {
+        let head = asked(&log, path);
+        assert!(!head.contains("\ncookie:") && head.contains("\nsec-gpc: 1\n"), "{head}");
+    }
+    for path in ["/mixed", "/hop", "/last", "/own-socket"] {
+        let head = asked(&log, path);
+        assert!(head.contains("rune=own") && head.contains("\nsec-gpc: 1\n"), "{head}");
+    }
+    assert!(!log.lock().unwrap().iter().any(|head| head.starts_with("options")));
+
+    log.lock().unwrap().clear();
+    odin.ask(json!({ "do": "open", "text": format!("{other}/start") }));
+    odin.until("the other site opens", title_is("Start"));
+    let head = asked(&log, "/start");
+    assert!(head.contains("rune=other") && !head.contains("spy=eye"), "{head}");
+
+    odin.ask(json!({ "do": "open", "text": format!("{own}/away") }));
+    let state = odin.until("the redirect arrives", title_is("Plain"));
+    assert!(shown(&state)["url"].as_str().unwrap().starts_with(&other));
+    let head = asked(&log, "/plain");
+    assert!(head.contains("rune=other") && !head.contains("rune=own"), "{head}");
+    odin.quit();
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_site_without_protection_keeps_the_cookies_of_others() {
+    let (port, log) = serve_cookies();
+    let (own, other) = (format!("http://127.0.0.1:{port}"), format!("http://localhost:{port}"));
+    let folder = profile("unprotected");
+    let mut odin = Odin::start(&folder);
+    odin.ask(json!({ "do": "set", "settings": { "shield": { "exceptions": ["127.0.0.1"] } } }));
+    odin.ask(json!({ "do": "open", "text": format!("{other}/start") }));
+    odin.until("the cookie is set", title_is("Start"));
+    odin.ask(json!({ "do": "open", "text": format!("{own}/mixed") }));
+    odin.until_page("window.done", "all");
+    let head = asked(&log, "/pixel");
+    assert!(head.contains("rune=other") && !head.contains("sec-gpc"), "{head}");
     odin.quit();
     std::fs::remove_dir_all(folder).unwrap();
 }

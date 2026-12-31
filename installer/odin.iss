@@ -77,6 +77,7 @@ Source: "{#Runtime}\msvcp140.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Runtime}\vcruntime140.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Runtime}\vcruntime140_1.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Build}\fallback\*"; DestDir: "{app}\fallback"; Excludes: "\include,\cmake,\libcef_dll,\CMakeLists.txt,\archive.json,\bootstrap.exe,\bootstrapc.exe,*.lib,*.pdb"; Flags: ignoreversion recursesubdirs
+Source: "{#Build}\licences.html"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\crates\odin-app\assets\LICENSE-lucide.txt"; DestDir: "{app}"; Flags: ignoreversion
 

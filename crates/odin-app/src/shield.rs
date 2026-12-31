@@ -654,15 +654,13 @@ impl Browser {
             switch(ui, &mut shield.hide_cookie_banners, t("Hide cookie banners"));
             note(ui, t("Also hides newsletter pop-ups and similar clutter."));
             switch(ui, &mut shield.block_third_party_cookies, t("Block third-party cookies"));
-            let stops = t("Stops companies from following you between sites. Some embedded sign-in forms may need this off.");
-            note(ui, &format!("{stops}\n{}", t("Works on pages opened with Chromium.")));
+            note(ui, t("Stops companies from following you between sites. Some embedded sign-in forms may need this off."));
             switch(ui, &mut shield.https_upgrade, t("Always use encrypted connections"));
             note(ui, t("Asks before opening a site that only works over plain HTTP."));
             switch(ui, &mut shield.strip_tracking, t("Clean links"));
             note(ui, t("Removes tracking tags such as utm_source and fbclid from addresses."));
             switch(ui, &mut shield.send_gpc, t("Ask sites not to sell my data"));
-            let signal = t("Sends the Global Privacy Control signal. Sites decide whether to respect it.");
-            note(ui, &format!("{signal}\n{}", t("Works on pages opened with Chromium.")));
+            note(ui, t("Sends the Global Privacy Control signal. Sites decide whether to respect it."));
         });
         section(ui, t("Sites without protection"));
         if shield.exceptions.is_empty() {

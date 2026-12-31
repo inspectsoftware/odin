@@ -120,11 +120,10 @@ impl Drop for Capability {
 }
 
 fn may_already_read(list: *const ACL, who: &Capability) -> bool {
-    let count = if list.is_null() {
-        0
-    } else {
-        u32::from(unsafe { (*list).AceCount })
-    };
+    if list.is_null() {
+        return true;
+    }
+    let count = u32::from(unsafe { (*list).AceCount });
     (0..count).any(|index| unsafe {
         let mut entry = null_mut::<c_void>();
         if GetAce(list, index, &mut entry) == 0 || (*entry.cast::<ACE_HEADER>()).AceType != 0 {

@@ -2,9 +2,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use http::{HeaderMap, HeaderValue, header};
+use http::{HeaderMap, HeaderName, HeaderValue, header};
 use odin_link::Guarded;
-use odin_shield::{Decision, Kind, Shield, ready_answer, site_of};
+use odin_shield::{Decision, Kind, RequestHeaders, Shield, ready_answer, site_of};
 use servo::{
     AuthenticationRequest, CreateNewWebViewRequest, EmbedderControl, EmbedderControlId, JSValue, LoadStatus, NavigationRequest, PermissionRequest, ScreenGeometry, ServoDelegate, UserScript, WebResourceLoad,
     WebResourceRequest, WebResourceResponse, WebView, WebViewDelegate, WebViewId,
@@ -72,6 +72,18 @@ impl ServoDelegate for Guard {
 pub fn refuse(load: WebResourceLoad) {
     let answer = WebResourceResponse::new(load.request().url.clone().into_url());
     load.intercept(answer).cancel();
+}
+
+fn let_through(load: WebResourceLoad, orders: RequestHeaders) {
+    if orders == RequestHeaders::default() {
+        return;
+    }
+    let mut headers: HeaderMap = orders.add.iter().filter_map(|(name, value)| Some((HeaderName::from_bytes(name.as_bytes()).ok()?, HeaderValue::from_static(value)))).collect();
+    if orders.strip_cookie {
+        headers.insert(header::COOKIE, HeaderValue::from_static(""));
+    }
+    let answer = WebResourceResponse::new(load.request().url.clone().into_url()).status_code(http::StatusCode::CONTINUE).headers(headers);
+    load.intercept(answer).finish();
 }
 
 fn replace(load: WebResourceLoad, kind: &str, body: Vec<u8>) {
@@ -219,28 +231,30 @@ impl Delegate {
         if referrer.is_some_and(|referrer| site_of(referrer) == site_of(&moving)) { moving } else { shown }
     }
 
-    fn guard(&self, view: &WebView, load: WebResourceLoad, url: &Url) -> Option<WebResourceLoad> {
+    fn guard(&self, view: &WebView, load: WebResourceLoad, url: &Url) -> Option<(WebResourceLoad, RequestHeaders)> {
         let request = load.request();
         let kind = kind_of(request);
         let referrer = request.referrer_url.as_ref().map(|url| url.as_str().to_owned());
         let page = if kind == Kind::Page { String::new() } else { self.page_of(view, referrer.as_deref()) };
-        let decision = self.shield.borrow_mut().judge(&odin_shield::Request {
+        let asked = odin_shield::Request {
             url: url.as_str(),
             page: &page,
             referrer: referrer.as_deref(),
             kind,
             method: request.method.as_str(),
             private: self.private.get(),
-        });
+        };
+        let decision = self.shield.borrow_mut().judge(&asked);
+        let orders = self.shield.borrow().request_headers(&asked);
         let better = match decision {
             Decision::Allow if kind == Kind::Page => {
                 let load = self.take_file(view, load, url, true)?;
                 self.tell(view.id(), PageEvent::Shielded(Guarded::Begun(url.as_str().to_owned())));
                 self.put_in_script(view, url);
-                return Some(load);
+                return Some((load, orders));
             }
-            Decision::Allow if kind == Kind::Frame => return self.take_file(view, load, url, false),
-            Decision::Allow => return Some(load),
+            Decision::Allow if kind == Kind::Frame => return Some((self.take_file(view, load, url, false)?, orders)),
+            Decision::Allow => return Some((load, orders)),
             Decision::Block => None,
             Decision::Redirect(better) => Some(better),
         };
@@ -319,7 +333,7 @@ impl WebViewDelegate for Delegate {
             self.push(view, PageEvent::Reroute(url));
             return;
         }
-        let Some(load) = self.guard(&view, load, &url) else {
+        let Some((load, orders)) = self.guard(&view, load, &url) else {
             return;
         };
         let request = load.request();
@@ -343,9 +357,7 @@ impl WebViewDelegate for Delegate {
             "chrome" => url.path() != "allowcert",
             _ => true,
         };
-        if !fine {
-            refuse(load);
-        }
+        if fine { let_through(load, orders) } else { refuse(load) }
     }
 
     fn notify_history_changed(&self, view: WebView, entries: Vec<Url>, place: usize) {

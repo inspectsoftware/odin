@@ -4,6 +4,8 @@ use std::process::{Command, ExitCode, Stdio};
 
 use serde_json::Value;
 
+mod release;
+
 const GRAPHICS: [&str; 2] = ["libEGL.dll", "libGLESv2.dll"];
 const CHROMIUM: [&str; 3] = ["odin-fallback.exe", "odin-fallback.dll", "libcef.dll"];
 const RUNTIME: &str = r"VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\msvcp140.dll";
@@ -12,8 +14,13 @@ fn main() -> ExitCode {
     let made = match std::env::args().nth(1).as_deref() {
         Some("build") => build(),
         Some("installer") => installer(),
+        Some("update-key") => release::make_keys(),
+        Some("release") => release::release(std::env::args().nth(2).map(PathBuf::from)),
         _ => Err("cargo xtask build        builds Odin and puts the graphics libraries next to it\n\
-                  cargo xtask installer    builds Odin and packs it with its Chromium part into an installer"
+                  cargo xtask installer    builds Odin and packs it with its Chromium part into an installer\n\
+                  cargo xtask update-key   makes the two keys that sign updates\n\
+                  cargo xtask release      makes the installer and the signed description that Odin looks for.\n\
+                                           Another key file can be named behind it."
             .into()),
     };
     match made {
@@ -69,11 +76,14 @@ fn installer() -> Result<PathBuf, String> {
     if let Some(name) = CHROMIUM.iter().find(|name| !chromium.join(name).is_file()) {
         return Err(format!("{} is missing. The README says how to build the Chromium part.", chromium.join(name).display()));
     }
+    let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    write_licences(&own, "Cargo.toml", &folder.join("licences.html"))?;
+    write_licences(&own, "fallback/Cargo.toml", &chromium.join("licences.html"))?;
     let runtime = visual_c_runtime()?;
     let compiler = inno_setup().ok_or("Inno Setup 7 is not installed: https://jrsoftware.org/isdl.php")?;
     let version = env!("CARGO_PKG_VERSION");
     let made = folder.join("installer");
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../installer/odin.iss");
+    let script = own.join("installer/odin.iss");
     let packed = Command::new(compiler)
         .arg("/Qp")
         .arg(format!("/DVersion={version}"))
@@ -88,6 +98,21 @@ fn installer() -> Result<PathBuf, String> {
         return Err("The installer was not made".into());
     }
     Ok(made.join(format!("Odin-{version}-setup.exe")))
+}
+
+fn write_licences(own: &Path, manifest: &str, to: &Path) -> Result<(), String> {
+    let written = Command::new(env!("CARGO"))
+        .args(["about", "generate", "--fail", "--locked", "--config"])
+        .arg(own.join("installer/about.toml"))
+        .arg("--manifest-path")
+        .arg(own.join(manifest))
+        .arg("--output-file")
+        .arg(to)
+        .arg(own.join("installer/about.hbs"))
+        .status()
+        .map_err(|error| error.to_string())?;
+    let failed = || format!("The licences of {manifest} were not written. cargo-about does that: cargo install cargo-about --locked");
+    written.success().then_some(()).ok_or_else(failed)
 }
 
 fn inno_setup() -> Option<PathBuf> {

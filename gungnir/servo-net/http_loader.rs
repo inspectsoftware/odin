@@ -1549,6 +1549,9 @@ async fn http_network_or_cache_fetch(
     // Step 8.13 Append the Fetch metadata headers for httpRequest.
     append_the_fetch_metadata_headers(http_request);
 
+    let orders = context.request_interceptor.lock().await.orders();
+    http_request.headers.extend(orders.headers);
+
     // Step 8.14: If httpRequest’s initiator is "prefetch", then set a structured field value given
     // (`Sec-Purpose`, the token "prefetch") in httpRequest’s header list.
     if http_request.initiator == Initiator::Prefetch &&
@@ -1591,11 +1594,15 @@ async fn http_network_or_cache_fetch(
         // Substep 1
         // TODO http://mxr.mozilla.org/servo/source/components/net/http_loader.rs#504
         // XXXManishearth http_loader has block_cookies: support content blocking here too
-        set_request_cookies(
-            &current_url,
-            &mut http_request.headers,
-            &context.state.cookie_jar,
-        );
+        if orders.without_cookies {
+            http_request.headers.remove(header::COOKIE);
+        } else {
+            set_request_cookies(
+                &current_url,
+                &mut http_request.headers,
+                &context.state.cookie_jar,
+            );
+        }
         // Substep 2
         if !http_request.headers.contains_key(header::AUTHORIZATION) {
             // Substep 3
@@ -2273,6 +2280,7 @@ async fn http_network_fetch(
                 request,
                 tls_config,
                 dom_action_receiver,
+                context.request_interceptor.lock().await.orders().without_cookies,
             )
             .await
             {
@@ -2521,7 +2529,7 @@ async fn http_network_fetch(
 
     // TODO this step isn't possible yet
     // Step 15
-    if credentials_flag {
+    if credentials_flag && !context.request_interceptor.lock().await.orders().without_cookies {
         set_cookies_from_headers(&url, &response.headers, &context.state.cookie_jar);
     }
     context

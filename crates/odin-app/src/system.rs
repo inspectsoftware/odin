@@ -79,6 +79,11 @@ fn receive(pipe: &mut File) -> Result<Vec<String>> {
     Ok(serde_json::from_slice(&message)?)
 }
 
+pub fn beside(name: &str) -> Option<String> {
+    let file = std::env::current_exe().ok()?.with_file_name(name);
+    file.is_file().then(|| url::Url::from_file_path(file).ok().map(String::from)).flatten()
+}
+
 pub fn take_turn(folder: &Path, urls: &[String]) -> Result<Turn> {
     let start = Instant::now();
     loop {

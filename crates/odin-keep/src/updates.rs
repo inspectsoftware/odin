@@ -11,7 +11,10 @@ use url::{Host, Url};
 
 use crate::file;
 
-pub const FEED: Option<Feed> = None;
+pub const FEED: Feed = Feed {
+    address: "https://github.com/inspectsoftware/odin/releases/latest/download",
+    keys: &[key(include_bytes!("../keys/main.txt")), key(include_bytes!("../keys/spare.txt"))],
+};
 pub const FIRST_CHECK: Duration = Duration::from_secs(60);
 pub const EVERY: Duration = Duration::from_secs(24 * 3600);
 pub const READY_NOTICE: &str = "Odin {version} is ready. It installs itself when you close the browser.";
@@ -26,7 +29,7 @@ const PATIENCE: Duration = Duration::from_secs(30);
 #[derive(Clone, Copy, Debug)]
 pub struct Feed<'a> {
     pub address: &'a str,
-    pub key: [u8; 32],
+    pub keys: &'a [[u8; 32]],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,7 +92,7 @@ struct State {
 }
 
 pub struct Updates {
-    feed: Option<(Url, [u8; 32])>,
+    feed: Option<(Url, Vec<[u8; 32]>)>,
     folder: PathBuf,
     current: Option<Version>,
     state: Mutex<State>,
@@ -126,6 +129,24 @@ impl Release {
     fn name(&self) -> String {
         format!("Odin-Setup-{}.exe", self.version.text())
     }
+}
+
+const fn digit(letter: u8) -> u8 {
+    match letter {
+        b'0'..=b'9' => letter - b'0',
+        b'a'..=b'f' => letter - b'a' + 10,
+        _ => panic!("a key is written in small hexadecimal letters"),
+    }
+}
+
+const fn key(text: &[u8]) -> [u8; 32] {
+    let mut key = [0; 32];
+    let mut place = 0;
+    while place < key.len() {
+        key[place] = digit(text[2 * place]) << 4 | digit(text[2 * place + 1]);
+        place += 1;
+    }
+    key
 }
 
 pub fn from_hex(text: &str) -> Option<[u8; 32]> {
@@ -173,7 +194,7 @@ fn is_whole(path: &Path, release: &Release) -> bool {
 
 impl Updates {
     pub fn new(feed: Option<Feed>, folder: &Path, current: &str) -> Self {
-        let feed = feed.and_then(|feed| Some((feed_address(feed.address)?, feed.key)));
+        let feed = feed.and_then(|feed| Some((feed_address(feed.address)?, feed.keys.to_vec())));
         let status = if feed.is_some() { Status::Idle } else { Status::NoFeed };
         let info = Info { status, version: None, percent: 0 };
         Self { feed, folder: folder.into(), current: Version::parse(current), state: Mutex::new(State { info, ready: None }) }
@@ -188,7 +209,7 @@ impl Updates {
     }
 
     pub fn check(&self, changed: impl Fn(Info)) {
-        let Some((feed, key)) = &self.feed else {
+        let Some((feed, keys)) = &self.feed else {
             return;
         };
         let tell = |change: &dyn Fn(&mut Info)| {
@@ -207,7 +228,7 @@ impl Updates {
             state.info.status = Status::Checking;
         }
         changed(self.info());
-        let status = match self.look(feed, key) {
+        let status = match self.look(feed, keys) {
             None => Status::Failed,
             Some(release) if self.current.is_none_or(|current| release.version <= current) => Status::Latest,
             Some(release) => {
@@ -259,11 +280,11 @@ impl Updates {
         (bytes.len() as u64 <= most).then_some(bytes)
     }
 
-    fn look(&self, feed: &Url, key: &[u8; 32]) -> Option<Release> {
+    fn look(&self, feed: &Url, keys: &[[u8; 32]]) -> Option<Release> {
         let description = self.read(&feed.join(DESCRIPTION).ok()?, DESCRIPTION_BYTES)?;
         let signature = self.read(&feed.join(SIGNATURE).ok()?, SIGNATURE_BYTES)?;
-        UnparsedPublicKey::new(&ED25519, key).verify(&description, &signature).ok()?;
-        Release::read(&description, feed)
+        let signed = keys.iter().any(|key| UnparsedPublicKey::new(&ED25519, key).verify(&description, &signature).is_ok());
+        if signed { Release::read(&description, feed) } else { None }
     }
 
     fn load(&self, release: &Release, progress: impl FnMut(u8)) -> bool {
@@ -306,8 +327,9 @@ mod tests {
     use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
     use std::io::{BufRead, BufReader};
     use std::net::TcpListener;
-    use std::sync::Arc;
+    use std::sync::{Arc, LazyLock};
 
+    const SPARE: u8 = 7;
     static SETUP: [u8; 300_000] = [1; 300_000];
 
     struct Server {
@@ -320,7 +342,8 @@ mod tests {
     }
 
     fn feed(address: &str) -> Option<Feed<'_>> {
-        Some(Feed { address, key: pair(1).public_key().as_ref().try_into().unwrap() })
+        static KEYS: LazyLock<[[u8; 32]; 2]> = LazyLock::new(|| [1, SPARE].map(|seed| pair(seed).public_key().as_ref().try_into().unwrap()));
+        Some(Feed { address, keys: &*KEYS })
     }
 
     fn serve(description: String, setup: &'static [u8]) -> Server {
@@ -366,7 +389,7 @@ mod tests {
     #[test]
     fn without_a_feed_nothing_happens() {
         let folder = Folder::new("no-feed");
-        for feed in [FEED, feed("http://updates.example/"), feed("ftp://127.0.0.1/"), feed("")] {
+        for feed in [None, feed("http://updates.example/"), feed("ftp://127.0.0.1/"), feed("")] {
             let updates = Updates::new(feed, &folder.0, "0.1.0");
             assert!(check(&updates).is_empty());
             assert_eq!((updates.info().status, updates.installer()), (Status::NoFeed, None));
@@ -434,6 +457,22 @@ mod tests {
             assert!(updates.installer().is_none() && folder.names().is_empty());
             assert!(!server.asked.lock().unwrap().iter().any(|head| head.contains("setup.exe")));
         }
+    }
+
+    #[test]
+    fn the_spare_key_signs_as_well() {
+        let folder = Folder::new("spare");
+        let description = describe("9.9.9", "setup.exe", SETUP.len());
+        let signature = pair(SPARE).sign(description.as_bytes()).as_ref().to_vec();
+        let server = serve_signed(description, signature, &SETUP);
+        assert_eq!(check(&Updates::new(feed(&server.feed), &folder.0, "0.1.0")).last(), Some(&Status::Ready));
+    }
+
+    #[test]
+    fn the_own_feed_is_encrypted_and_has_two_different_keys() {
+        assert_eq!(feed_address(FEED.address).unwrap().scheme(), "https");
+        assert_eq!(FEED.keys.len(), 2);
+        assert_ne!(FEED.keys[0], FEED.keys[1]);
     }
 
     #[test]

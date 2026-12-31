@@ -28,8 +28,10 @@ impl Browser {
     pub fn start_updates(&mut self) {
         let given = std::env::var("ODIN_FEED").ok().filter(|_| self.test);
         let given = given.as_deref().and_then(|given| given.split_once('#'));
-        let feed = given.and_then(|(address, key)| Some(Feed { address, key: odin_keep::from_hex(key)? }));
-        let updates = Updates::new(feed.or(FEED), &self.folder("updates"), env!("CARGO_PKG_VERSION"));
+        let key = given.and_then(|(_, key)| odin_keep::from_hex(key));
+        let given = given.zip(key.as_ref()).map(|((address, _), key)| Feed { address, keys: std::slice::from_ref(key) });
+        let feed = if self.test { given } else { Some(FEED) };
+        let updates = Updates::new(feed, &self.folder("updates"), env!("CARGO_PKG_VERSION"));
         self.features.updates.updates = Some(Arc::new(updates));
         self.plan_updates();
     }

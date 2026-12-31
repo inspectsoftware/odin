@@ -7,6 +7,7 @@ use crate::browser::{Action, Browser, Page};
 use crate::draw;
 use crate::fonts;
 use crate::settings::Settings;
+use crate::system;
 use crate::theme::Look;
 use crate::view::{button, field, heading, line, quiet_button, section, slide, switch};
 
@@ -390,6 +391,11 @@ impl Browser {
                 self.actions.push(Action::OpenInNewTab(HOME.to_owned()));
             }
         });
+        if let Some(licences) = system::beside("licences.html")
+            && ui.link(t("Licences of the software in Odin")).clicked()
+        {
+            self.actions.push(Action::OpenInNewTab(licences));
+        }
         self.draw_update_settings(ui, settings);
     }
 }

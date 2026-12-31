@@ -125,6 +125,7 @@ fn process_ws_response(
     response: &Response,
     resource_url: &ServoUrl,
     protocols: &[String],
+    without_cookies: bool,
 ) -> Result<Option<String>, Error> {
     trace!("processing websocket http response for {}", resource_url);
     let mut protocol_in_use = None;
@@ -141,6 +142,9 @@ fn process_ws_response(
     let mut jar = http_state.cookie_jar.write();
     // TODO(eijebong): Replace thise once typed headers settled on a cookie impl
     for cookie in response.headers().get_all(header::SET_COOKIE) {
+        if without_cookies {
+            break;
+        }
         let cookie_bytes = cookie.as_bytes();
         if !ServoCookie::is_valid_name_or_value(cookie_bytes) {
             continue;
@@ -312,6 +316,7 @@ pub(crate) async fn start_websocket(
     client: &net_traits::request::Request,
     tls_config: TlsConfig,
     dom_action_receiver: CallbackSetter<WebSocketDomAction>,
+    without_cookies: bool,
 ) -> Result<Response, Error> {
     trace!("starting WS connection to {}", client.url());
 
@@ -365,7 +370,8 @@ pub(crate) async fn start_websocket(
         result = connection => result?,
     };
 
-    let protocol_in_use = process_ws_response(&http_state, &response, &url, protocols)?;
+    let protocol_in_use =
+        process_ws_response(&http_state, &response, &url, protocols, without_cookies)?;
 
     if !initiated_close.load(Ordering::SeqCst) {
         if resource_event_sender
