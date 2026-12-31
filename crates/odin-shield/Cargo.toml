@@ -1,0 +1,20 @@
+[package]
+name = "odin-shield"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["build"]
+build = ["dep:ureq"]
+
+[dependencies]
+adblock = { version = "0.13.11", default-features = false, features = ["css-validation", "embedded-domain-resolver", "full-regex-handling"] }
+base64 = "0.23.1"
+psl.workspace = true
+seahash = "4.1"
+serde.workspace = true
+serde_json.workspace = true
+ureq = { version = "3", default-features = false, features = ["gzip", "platform-verifier", "rustls"], optional = true }
+url.workspace = true

@@ -1,0 +1,20 @@
+[package]
+name = "odin-lang"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+odin-cleaner = { path = "../odin-cleaner" }
+odin-control = { path = "../odin-control" }
+odin-downloads = { path = "../odin-downloads" }
+odin-keep = { path = "../odin-keep" }
+odin-keys = { path = "../odin-keys" }
+odin-mods = { path = "../odin-mods" }
+odin-shield = { path = "../odin-shield" }
+odin-sounds = { path = "../odin-sounds" }
