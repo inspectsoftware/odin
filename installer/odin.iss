@@ -94,24 +94,37 @@ Filename: "{app}\{#Program}"; Description: "{cm:LaunchProgram,Odin}"; Flags: now
 Filename: "{app}\{#Program}"; Parameters: "--forget-containers"; RunOnceId: "ForgetContainers"; Flags: runhidden waituntilterminated
 
 [Code]
-function IsRunning(): Boolean;
+function IsRunning(const Name: String): Boolean;
 var
   Stream: TFileStream;
 begin
   Result := False;
-  if FileExists(ExpandConstant('{app}\{#Program}')) then
+  if FileExists(ExpandConstant('{app}\') + Name) then
     try
-      Stream := TFileStream.Create(ExpandConstant('{app}\{#Program}'), fmOpenReadWrite);
+      Stream := TFileStream.Create(ExpandConstant('{app}\') + Name, fmOpenReadWrite);
       Stream.Free;
     except
       Result := True;
     end;
 end;
 
+function ChromiumStays(): Boolean;
+var
+  Tries: Integer;
+begin
+  Result := True;
+  for Tries := 1 to 60 do begin
+    Result := IsRunning('fallback\odin-fallback.exe') or IsRunning('fallback\libcef.dll');
+    if not Result then
+      Exit;
+    Sleep(250);
+  end;
+end;
+
 function InitializeUninstall(): Boolean;
 begin
   Result := True;
-  while Result and IsRunning() do
+  while Result and (IsRunning('{#Program}') or ChromiumStays()) do
     Result := SuppressibleMsgBox(FmtMessage(SetupMessage(msgUninstallAppRunningError), ['Odin']), mbError, MB_OKCANCEL, IDCANCEL) = IDOK;
 end;
 
