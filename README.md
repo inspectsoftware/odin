@@ -72,9 +72,11 @@ The first build compiles the engine and takes a while. The command also puts `li
 | `odin-sounds` | sounds of the interface and the player |
 | `odin-cleaner` | what can be cleaned, and the cleaning |
 | `odin-control` | measuring and the limits |
-| `xtask` | the build command |
+| `xtask` | the build and installer commands |
 
 `gungnir/` holds the crates of the engine that differ from Servo.
+
+`cargo xtask installer` packs Odin, its Chromium part and the Visual C++ runtime into `C:/odin-build/target/release/installer/Odin-<version>-setup.exe`. It needs [Inno Setup 7](https://jrsoftware.org/isdl.php) and the built Chromium part (see below). The installer is not signed yet, so Windows warns about it. It installs for one user, without administrator rights, into `%LOCALAPPDATA%\Programs\Odin`; removing Odin keeps the profile unless you choose otherwise.
 
 `fallback/` is the Chromium part. It is a build of its own, on CEF 158.0.7: set `CEF_PATH` to an empty folder, into which the build downloads CEF, and `RUSTFLAGS` to `-Ctarget-feature=+crt-static`, then run `cargo build --release` in `fallback/`. The library lands in `C:/odin-build/target/release`. Odin looks for the result in a folder `fallback` beside `odin.exe`: the files of CEF, `bootstrap.exe` of CEF as `odin-fallback.exe`, and the built `odin_fallback.dll` as `odin-fallback.dll`. Without it Odin runs with Gungnir alone.
 

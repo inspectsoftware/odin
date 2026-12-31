@@ -5,21 +5,24 @@ use std::process::{Command, ExitCode, Stdio};
 use serde_json::Value;
 
 const GRAPHICS: [&str; 2] = ["libEGL.dll", "libGLESv2.dll"];
+const CHROMIUM: [&str; 3] = ["odin-fallback.exe", "odin-fallback.dll", "libcef.dll"];
+const RUNTIME: &str = r"VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\msvcp140.dll";
 
 fn main() -> ExitCode {
-    match std::env::args().nth(1).as_deref() {
-        Some("build") => match build() {
-            Ok(program) => {
-                println!("{}", program.display());
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                eprintln!("{error}");
-                ExitCode::FAILURE
-            }
-        },
-        _ => {
-            eprintln!("cargo xtask build    builds Odin and puts the graphics libraries next to it");
+    let made = match std::env::args().nth(1).as_deref() {
+        Some("build") => build(),
+        Some("installer") => installer(),
+        _ => Err("cargo xtask build        builds Odin and puts the graphics libraries next to it\n\
+                  cargo xtask installer    builds Odin and packs it with its Chromium part into an installer"
+            .into()),
+    };
+    match made {
+        Ok(file) => {
+            println!("{}", file.display());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{error}");
             ExitCode::FAILURE
         }
     }
@@ -57,4 +60,52 @@ fn build() -> Result<PathBuf, String> {
         std::fs::copy(libraries.join(name), program.with_file_name(name)).map_err(|error| format!("{name}: {error}"))?;
     }
     Ok(program)
+}
+
+fn installer() -> Result<PathBuf, String> {
+    let program = build()?;
+    let folder = program.parent().ok_or("odin.exe lies in no folder")?;
+    let chromium = folder.join("fallback");
+    if let Some(name) = CHROMIUM.iter().find(|name| !chromium.join(name).is_file()) {
+        return Err(format!("{} is missing. The README says how to build the Chromium part.", chromium.join(name).display()));
+    }
+    let runtime = visual_c_runtime()?;
+    let compiler = inno_setup().ok_or("Inno Setup 7 is not installed: https://jrsoftware.org/isdl.php")?;
+    let version = env!("CARGO_PKG_VERSION");
+    let made = folder.join("installer");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../installer/odin.iss");
+    let packed = Command::new(compiler)
+        .arg("/Qp")
+        .arg(format!("/DVersion={version}"))
+        .arg(format!("/DBuild={}", folder.display()))
+        .arg(format!("/DRuntime={}", runtime.display()))
+        .arg(format!("/O{}", made.display()))
+        .arg(script)
+        .stdout(Stdio::inherit())
+        .status()
+        .map_err(|error| error.to_string())?;
+    if !packed.success() {
+        return Err("The installer was not made".into());
+    }
+    Ok(made.join(format!("Odin-{version}-setup.exe")))
+}
+
+fn inno_setup() -> Option<PathBuf> {
+    ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .flat_map(|base| [Path::new(&base).join("Programs"), base.into()])
+        .map(|base| base.join("Inno Setup 7").join("ISCC.exe"))
+        .find(|compiler| compiler.is_file())
+}
+
+fn visual_c_runtime() -> Result<PathBuf, String> {
+    let base = std::env::var_os("ProgramFiles(x86)").ok_or("ProgramFiles(x86) is not set")?;
+    let found = Command::new(Path::new(&base).join("Microsoft Visual Studio/Installer/vswhere.exe"))
+        .args(["-latest", "-products", "*", "-find", RUNTIME])
+        .output()
+        .map_err(|error| format!("vswhere: {error}"))?;
+    let files = String::from_utf8_lossy(&found.stdout);
+    let newest = files.lines().last().map(Path::new).and_then(Path::parent);
+    newest.map(Path::to_owned).ok_or_else(|| "The Visual C++ runtime of Visual Studio was not found".into())
 }
