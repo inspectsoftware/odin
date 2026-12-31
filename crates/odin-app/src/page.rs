@@ -246,8 +246,15 @@ impl Delegate {
         };
         if kind == Kind::Page {
             refuse(load);
-            if let Some(better) = better.and_then(|better| Url::parse(&better).ok()) {
-                self.tell(view.id(), PageEvent::Better(better));
+            match better.map(|better| Url::parse(&better)) {
+                Some(Ok(better)) => {
+                    if url.scheme() == "http" && better.scheme() == "https" {
+                        self.tell(view.id(), PageEvent::Shielded(Guarded::Upgraded(better.as_str().to_owned())));
+                    }
+                    self.tell(view.id(), PageEvent::Better(better));
+                }
+                Some(Err(_)) => {}
+                None => self.tell(view.id(), PageEvent::Shielded(Guarded::Looped(url.as_str().to_owned()))),
             }
             return None;
         }

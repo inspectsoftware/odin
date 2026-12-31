@@ -43,6 +43,10 @@ impl Broken {
             Self::Error { code, reason } => format!("{reason} {code}"),
         }
     }
+
+    pub fn is_distrust(&self) -> bool {
+        matches!(self, Self::Error { code: -299..=-200, .. })
+    }
 }
 
 pub enum Picker {
@@ -621,6 +625,7 @@ impl Browser {
             (News::Menu { spot, .. }, _) if shown => self.ask(Control::Spot(spot)),
             (News::Dialog { kind, site, message, text, .. }, Some(question)) if shown => {
                 self.ask(Control::Dialog(Dialog { question, kind, site, message, text }));
+                self.control_of = self.tabs[index].id;
             }
             (News::Login { host, realm, proxy, .. }, Some(question)) => {
                 self.ask_login(index, Control::login(host, realm, proxy, Gate::Chromium(question)));
@@ -829,7 +834,7 @@ impl Browser {
                     self.actions.push(Action::UseEngine(Engine::Gungnir));
                 }
             }
-            if self.was_upgraded(&url) {
+            if self.may_open_plain(id) {
                 self.draw_plain_choice(ui, id);
             }
             if !detail.is_empty() {

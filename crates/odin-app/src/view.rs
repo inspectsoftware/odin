@@ -878,7 +878,7 @@ impl Browser {
     }
 
     fn draw_dialog(&mut self, ui: &mut Ui, mut dialog: SimpleDialog) -> Option<EmbedderControl> {
-        let title = match address::site(&self.tab().url) {
+        let title = match self.speaker() {
             Some(site) => tf("A page on {site} says:", &[("site", &end_of(&site, 36))]),
             None => t("This page says:").to_owned(),
         };

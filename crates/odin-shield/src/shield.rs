@@ -10,10 +10,9 @@ use crate::cosmetics::{Cosmetics, Names, style_script};
 use crate::rules::{Lists, Rules};
 
 const LOOP: Duration = Duration::from_secs(5);
-const MOST_UPGRADES: u32 = 3;
+const MOST_UPGRADES: u32 = 8;
 const MOST_HOSTS: usize = 1000;
 const MOST_KNOWN: usize = 20_000;
-const REMEMBER_UPGRADES: Duration = Duration::from_secs(600);
 const PRIVACY_SIGNALS: &[(&str, &str)] = &[("Sec-GPC", "1"), ("DNT", "1")];
 const LOADING: &str = "Block lists are loading.";
 const FAILED: &str = "Block lists could not be downloaded. Only the best-known ads and trackers are blocked right now.";
@@ -327,7 +326,7 @@ impl Shield {
             return Decision::Allow;
         }
         if request.kind == Kind::Page {
-            return self.better_address(request, Instant::now()).map_or(Decision::Allow, Decision::Redirect);
+            return self.judge_page(request, Instant::now());
         }
         let Some((rules, asked)) = self.rules.as_ref().zip(request.for_engine()) else {
             return Decision::Allow;
@@ -339,39 +338,34 @@ impl Shield {
         result.redirect.map_or(Decision::Block, Decision::Redirect)
     }
 
-    fn better_address(&mut self, request: &Request, now: Instant) -> Option<String> {
+    fn judge_page(&mut self, request: &Request, now: Instant) -> Decision {
         if !request.method.eq_ignore_ascii_case("GET") {
-            return None;
+            return Decision::Allow;
         }
         let stripped = self.settings.strip_tracking.then(|| strip_tracking(request.url)).flatten();
-        let secure = self.settings.https_upgrade.then(|| self.upgrade(stripped.as_deref().unwrap_or(request.url), now)).flatten();
-        secure.or(stripped)
+        let url = stripped.as_deref().unwrap_or(request.url);
+        let secure = https_version(url).filter(|_| self.settings.https_upgrade);
+        match secure.and_then(|secure| Some((host_of(&secure)?, secure))) {
+            Some((host, secure)) if !self.http_allowed.contains(&host) => match self.goes_in_circles(host, now) {
+                true => Decision::Block,
+                false => Decision::Redirect(secure),
+            },
+            _ => stripped.map_or(Decision::Allow, Decision::Redirect),
+        }
     }
 
-    fn upgrade(&mut self, url: &str, now: Instant) -> Option<String> {
-        let secure = https_version(url)?;
-        let host = host_of(&secure)?;
-        if self.http_allowed.contains(&host) {
-            return None;
-        }
+    fn goes_in_circles(&mut self, host: String, now: Instant) -> bool {
         let last = self.upgraded.get(&host).filter(|last| now.duration_since(last.time) < LOOP);
         let count = last.map_or(1, |last| last.count + 1);
         if count > MOST_UPGRADES {
             self.upgraded.remove(&host);
-            self.http_allowed.insert(host);
-            return None;
+            return true;
         }
         if self.upgraded.len() >= MOST_HOSTS {
-            self.upgraded.retain(|_, upgrade| now.duration_since(upgrade.time) < REMEMBER_UPGRADES);
+            self.upgraded.retain(|_, upgrade| now.duration_since(upgrade.time) < LOOP);
         }
         self.upgraded.insert(host, Upgrade { count, time: now });
-        Some(secure)
-    }
-
-    pub fn note_upgrade(&mut self, url: &str) {
-        if let Some(host) = host_of(url) {
-            self.upgraded.insert(host, Upgrade { count: 1, time: Instant::now() });
-        }
+        false
     }
 
     pub fn allow_plain(&mut self, hosts: impl IntoIterator<Item = String>) {
@@ -382,15 +376,8 @@ impl Shield {
         self.http_allowed.iter().cloned().collect()
     }
 
-    pub fn was_upgraded(&self, url: &str) -> bool {
-        url.starts_with("https://") && host_of(url).is_some_and(|host| self.upgraded.contains_key(&host))
-    }
-
     pub fn open_without_encryption(&mut self, url: &str) -> Option<String> {
-        if !self.was_upgraded(url) {
-            return None;
-        }
-        let mut plain = Url::parse(url).ok()?;
+        let mut plain = Url::parse(url).ok().filter(|url| url.scheme() == "https")?;
         plain.set_scheme("http").ok()?;
         self.http_allowed.insert(plain.host_str()?.to_owned());
         Some(plain.into())
@@ -549,27 +536,32 @@ mod tests {
     }
 
     #[test]
-    fn a_site_that_goes_back_to_http_does_not_loop() {
+    fn a_site_that_goes_back_to_http_is_stopped_and_never_opened_plain() {
         let mut shield = Shield::new(Settings::default(), 0);
         let request = opened("http://old.example/a");
+        let secure = Decision::Redirect("https://old.example/a".into());
         let start = Instant::now();
-        for second in 0..3 {
-            assert!(shield.better_address(&request, start + Duration::from_secs(second)).is_some());
+        for round in 0..3 {
+            let moment = |step: u32| start + Duration::from_millis(u64::from(round * 100 + step) * 100);
+            for step in 0..MOST_UPGRADES {
+                assert_eq!(shield.judge_page(&request, moment(step)), secure);
+            }
+            assert_eq!(shield.judge_page(&request, moment(MOST_UPGRADES)), Decision::Block);
         }
-        assert!(shield.was_upgraded("https://old.example/a"));
-        assert_eq!(shield.better_address(&request, start + Duration::from_secs(3)), None);
-        assert_eq!(shield.better_address(&request, start + Duration::from_secs(3000)), None);
+        assert!(shield.plain_hosts().is_empty());
+        assert_eq!(shield.judge_page(&request, start + Duration::from_secs(3000)), secure);
 
         let calm = opened("http://calm.example/");
-        for minute in 0..10 {
-            assert!(shield.better_address(&calm, start + Duration::from_secs(minute * 60)).is_some());
+        for minute in 0..20 {
+            assert_ne!(shield.judge_page(&calm, start + Duration::from_secs(minute * 60)), Decision::Block);
         }
     }
 
     #[test]
     fn the_user_can_open_a_site_without_encryption() {
         let mut shield = Shield::new(Settings::default(), 0);
-        assert_eq!(shield.open_without_encryption("https://plain.example/a"), None, "only after Odin asked for encryption");
+        assert_eq!(shield.open_without_encryption("http://plain.example/a"), None);
+        assert_eq!(shield.open_without_encryption("file:///a"), None);
         assert_ne!(shield.check(None, &opened("http://plain.example/a")), Decision::Allow);
         assert_eq!(shield.open_without_encryption("https://plain.example/a").as_deref(), Some("http://plain.example/a"));
         assert_eq!(shield.check(None, &opened("http://plain.example/a")), Decision::Allow);

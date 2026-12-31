@@ -163,7 +163,7 @@ wrap_resource_request_handler! {
                     return ReturnValue::CONTINUE;
                 }
                 Decision::Block => {
-                    tell(Guarded::Blocked(url));
+                    tell(if self.origin.kind == Kind::Page { Guarded::Looped(url) } else { Guarded::Blocked(url) });
                     return ReturnValue::CANCEL;
                 }
                 Decision::Allow => {}

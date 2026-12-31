@@ -93,6 +93,51 @@ pub fn forget_chromium_cookies(file: &Path, goes: impl Fn(&str) -> bool) -> Resu
     Ok(gone)
 }
 
+pub struct Databases {
+    db: Connection,
+}
+
+impl Databases {
+    pub fn open(file: &Path) -> Result<Self> {
+        let db = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        db.pragma_update(None, "foreign_keys", true)?;
+        Ok(Self { db })
+    }
+
+    pub fn origins(&self) -> Result<Vec<String>> {
+        self.db.prepare("SELECT DISTINCT origin FROM shelves")?.query_map([], |row| row.get(0))?.collect()
+    }
+
+    pub fn folders(&self, origin: &str) -> Result<Vec<PathBuf>> {
+        let paths = self
+            .db
+            .prepare(
+                "SELECT directories.path FROM directories
+                 JOIN databases ON databases.id = directories.database_id
+                 JOIN bottles ON bottles.id = databases.bottle_id
+                 JOIN buckets ON buckets.id = bottles.bucket_id
+                 JOIN shelves ON shelves.id = buckets.shelf_id
+                 WHERE shelves.origin = ?1",
+            )?
+            .query_map([origin], |row| row.get(0))?
+            .collect::<Result<Vec<String>>>()?;
+        let inside = |path: &String| {
+            let path = Path::new(path);
+            Some(Path::new("bottles").join(path.parent()?.file_name()?).join(path.file_name()?))
+        };
+        Ok(paths.iter().filter_map(inside).collect())
+    }
+
+    pub fn forget(&self, origins: &[String]) -> Result<()> {
+        let change = self.db.unchecked_transaction()?;
+        for origin in origins {
+            change.execute("DELETE FROM shelves WHERE origin = ?1", [origin])?;
+        }
+        change.commit()?;
+        self.db.execute_batch("VACUUM")
+    }
+}
+
 impl Store {
     pub fn open(path: &Path) -> Result<Self, Trouble> {
         let store = Connection::open(path).and_then(Self::prepare).map_err(trouble)?.ok_or(Trouble::Unusable)?;
@@ -362,6 +407,21 @@ impl Store {
 mod tests {
     use super::*;
 
+    const REGISTRY: &str = "
+CREATE TABLE sheds (id INTEGER PRIMARY KEY, storage_type TEXT NOT NULL, browsing_context TEXT);
+CREATE TABLE shelves (id INTEGER PRIMARY KEY, shed_id INTEGER NOT NULL, origin TEXT NOT NULL, FOREIGN KEY (shed_id) REFERENCES sheds(id) ON DELETE CASCADE);
+CREATE TABLE buckets (id INTEGER PRIMARY KEY, shelf_id INTEGER NOT NULL UNIQUE, FOREIGN KEY (shelf_id) REFERENCES shelves(id) ON DELETE CASCADE);
+CREATE TABLE bottles (id INTEGER PRIMARY KEY, bucket_id INTEGER NOT NULL, identifier TEXT NOT NULL, FOREIGN KEY (bucket_id) REFERENCES buckets(id) ON DELETE CASCADE);
+CREATE TABLE databases (id INTEGER PRIMARY KEY, bottle_id INTEGER NOT NULL, name TEXT NOT NULL, FOREIGN KEY (bottle_id) REFERENCES bottles(id) ON DELETE CASCADE);
+CREATE TABLE directories (id INTEGER PRIMARY KEY, database_id INTEGER NOT NULL UNIQUE, path TEXT NOT NULL, FOREIGN KEY (database_id) REFERENCES databases(id) ON DELETE CASCADE);
+INSERT INTO sheds VALUES (1, 'local', NULL);
+INSERT INTO shelves VALUES (1, 1, 'https://a.example'), (2, 1, 'http://b.example:8000');
+INSERT INTO buckets VALUES (1, 1), (2, 2);
+INSERT INTO bottles VALUES (1, 1, 'idb'), (2, 2, 'idb');
+INSERT INTO databases VALUES (1, 1, 'one'), (2, 1, 'two'), (3, 2, 'three');
+INSERT INTO directories VALUES (1, 1, 'C:\\old place\\bottles\\1\\u-1'), (2, 2, '..\\..\\2\\u-2'), (3, 3, 'C:\\old place\\bottles\\3\\u-3');
+";
+
     #[test]
     fn history_counts_visits_and_finds_pages() {
         let store = Store::in_memory();
@@ -464,6 +524,22 @@ mod tests {
         assert_eq!(forget_chromium_cookies(&path, |host| host == ".a.example").unwrap(), 2);
         assert_eq!(db.query_row("SELECT host_key FROM cookies", [], |row| row.get::<_, String>(0)).unwrap(), "b.example");
         drop(db);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn databases_of_chosen_sites_go() {
+        let path = std::env::temp_dir().join(format!("odin-databases-{}.sqlite", std::process::id()));
+        assert!(Databases::open(&path).is_err() && !path.exists());
+        Connection::open(&path).unwrap().execute_batch(REGISTRY).unwrap();
+        let databases = Databases::open(&path).unwrap();
+        assert_eq!(databases.origins().unwrap(), ["https://a.example", "http://b.example:8000"]);
+        assert_eq!(databases.folders("https://a.example").unwrap(), [Path::new("bottles/1/u-1"), Path::new("bottles/2/u-2")]);
+        databases.forget(&["https://a.example".to_owned()]).unwrap();
+        assert_eq!(databases.origins().unwrap(), ["http://b.example:8000"]);
+        let left = databases.db.query_row("SELECT group_concat(id) FROM directories", [], |row| row.get::<_, String>(0)).unwrap();
+        assert_eq!(left, "3");
+        drop(databases);
         std::fs::remove_file(&path).unwrap();
     }
 

@@ -92,7 +92,7 @@ impl Browser {
             return;
         }
         if let Some(installer) = self.features.updates.updates.as_ref().and_then(|updates| updates.installer()) {
-            system::start_apart(Process::new(installer));
+            let _ = system::start_apart(Process::new(installer));
         }
     }
 

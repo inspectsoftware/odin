@@ -524,7 +524,7 @@ impl Browser {
         {
             let mut next = std::process::Command::new(program);
             next.args(["--after", &std::process::id().to_string()]).env("ODIN_PROFILE", &self.profile);
-            system::start_apart(next);
+            let _ = system::start_apart(next);
         }
     }
 

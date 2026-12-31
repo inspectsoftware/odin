@@ -14,7 +14,7 @@ mod testing;
 mod transfer;
 
 pub use data::contents_of;
-pub use disk::{Trouble, open_file, show_in_folder};
+pub use disk::{Trouble, open_file, open_link, show_in_folder};
 pub use downloads::{Downloads, Event, ForeignState, Headers, Only, Order, Place, Report, Request, Summary};
 pub use gate::{Admission, Gate};
 pub use name::{is_dangerous, name_for, safe_name};

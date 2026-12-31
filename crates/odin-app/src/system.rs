@@ -8,7 +8,7 @@ use std::os::windows::io::FromRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
-use std::process::Command;
+use std::process::{Child, Command};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -85,7 +85,7 @@ pub fn take_turn(folder: &Path, urls: &[String]) -> Result<Turn> {
         if let Some(file) = lock(folder)? {
             return Ok(Turn::Ours(file));
         }
-        unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+        let_others_come_forward();
         match hand_over(folder, urls) {
             Ok(()) => return Ok(Turn::HandedOver),
             Err(error) if start.elapsed() > PATIENCE => return Err(error),
@@ -131,11 +131,13 @@ pub fn tie_children() {
     }
 }
 
-pub fn start_apart(mut command: Command) {
+pub fn start_apart(mut command: Command) -> Result<Child> {
     command.env("TMP", temp()).env("TEMP", temp());
-    if command.creation_flags(CREATE_BREAKAWAY_FROM_JOB).spawn().is_err() {
-        let _ = command.creation_flags(0).spawn();
-    }
+    command.creation_flags(CREATE_BREAKAWAY_FROM_JOB).spawn().or_else(|_| command.creation_flags(0).spawn())
+}
+
+pub fn let_others_come_forward() {
+    unsafe { AllowSetForegroundWindow(ASFW_ANY) };
 }
 
 pub fn wait_for(pid: u32) {
@@ -154,7 +156,7 @@ pub fn end_within(limit: Duration, private: bool) {
         if private && let Ok(program) = std::env::current_exe() {
             let mut sweeper = Command::new(program);
             sweeper.arg("--sweep");
-            start_apart(sweeper);
+            let _ = start_apart(sweeper);
         }
         unsafe { TerminateProcess(GetCurrentProcess(), 0) };
     });
@@ -270,7 +272,36 @@ fn work_area_of(monitor: HMONITOR) -> Option<[i32; 4]> {
 
 #[cfg(test)]
 mod tests {
+    use std::process::Stdio;
+
+    use windows_sys::Win32::System::JobObjects::{JobObjectBasicProcessIdList, QueryInformationJobObject};
+
     use super::*;
+
+    fn shares_our_job(child: &Child) -> bool {
+        let mut list = vec![0usize; 1024];
+        let size = size_of_val(list.as_slice()) as u32;
+        let asked = unsafe { QueryInformationJobObject(null_mut(), JobObjectBasicProcessIdList, list.as_mut_ptr().cast(), size, null_mut()) };
+        assert_ne!(asked, 0, "{}", Error::last_os_error());
+        list[1..].contains(&(child.id() as usize))
+    }
+
+    #[test]
+    fn programs_started_apart_outlive_odin() {
+        tie_children();
+        let sleeper = || {
+            let mut command = Command::new("ping");
+            command.args(["-n", "30", "127.0.0.1"]).stdout(Stdio::null());
+            command
+        };
+        let (mut tied, mut apart) = (sleeper().spawn().unwrap(), start_apart(sleeper()).unwrap());
+        let shared = [&tied, &apart].map(shares_our_job);
+        for child in [&mut tied, &mut apart] {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+        assert_eq!(shared, [true, false]);
+    }
 
     #[test]
     fn only_abandoned_private_folders_are_swept() {

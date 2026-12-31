@@ -5,20 +5,20 @@ use std::time::{Duration, Instant};
 use egui::{Align2, Area, Button, Frame, Id as Mark, Label, LayerId, Layout, Margin, Order as Layer, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 use odin_downloads::{
     Action as Deed, Admission, Answer, CANNOT_SAVE, CLEAR, Decision, Downloads, EMPTY, EXTERNAL, Event, ForeignState, Gate, Headers, Id, Only, Order as Turn, PROGRESS, Permission, Place,
-    Record, Report, Request, SPEED, State as Stage, Summary, WANTS, contents_of, external_target, open_file, show_in_folder,
+    Record, Report, Request, SPEED, State as Stage, Summary, WANTS, contents_of, external_target, show_in_folder,
 };
 use odin_lang::{t, tf};
 use odin_link::{DownloadOrder, News, Order, PageId, Progress};
 use servo::CookieSource;
 use url::Url;
 use windows_sys::Win32::System::Com::CoTaskMemFree;
-use windows_sys::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, ShellExecuteW};
-use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows_sys::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath};
 
 use crate::address;
 use crate::browser::{Action, Browser, Page};
 use crate::chromium::Question;
 use crate::draw;
+use crate::outside;
 use crate::settings::Settings;
 use crate::theme::Look;
 use crate::view::{button, field, heading, line, quiet_button, switch};
@@ -243,12 +243,6 @@ fn windows_downloads() -> PathBuf {
     let text = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(path, length) });
     unsafe { CoTaskMemFree(path.cast()) };
     PathBuf::from(text)
-}
-
-fn open_program(url: &str) {
-    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let (open, url) = (wide("open"), wide(&url.replace('"', "%22").replace(' ', "%20")));
-    unsafe { ShellExecuteW(std::ptr::null_mut(), open.as_ptr(), url.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
 }
 
 fn referer(from: &str, to: &Url) -> Option<(String, String)> {
@@ -882,7 +876,7 @@ impl Browser {
     fn open_now(&mut self, url: String) {
         self.features.downloads.opened.push(url.clone());
         if !self.test {
-            std::thread::spawn(move || open_program(&url));
+            std::thread::spawn(move || outside::open_link(&url));
         }
     }
 
@@ -923,7 +917,7 @@ impl Browser {
         };
         match deed {
             Deed::Open | Deed::Show => {
-                self.open_path(record.file, if deed == Deed::Open { open_file } else { show_in_folder });
+                self.open_path(record.file, if deed == Deed::Open { outside::open_file } else { show_in_folder });
                 return;
             }
             Deed::Retry => {
@@ -1108,7 +1102,7 @@ impl Browser {
             }
             if quiet_button(ui, t("Open the folder")) {
                 let folder = PathBuf::from(folder);
-                self.actions.push(Action::Do(Box::new(move |browser| browser.open_path(folder, open_file))));
+                self.actions.push(Action::Do(Box::new(move |browser| browser.open_path(folder, outside::open_file))));
             }
             if !settings.downloads_folder.is_empty() && quiet_button(ui, t("Reset")) {
                 settings.downloads_folder.clear();

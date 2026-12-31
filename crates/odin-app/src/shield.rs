@@ -9,12 +9,14 @@ use egui::{Align, Button, FontId, Frame, Id, Label, Layout, Popup, PopupCloseBeh
 use odin_downloads::{Choice, Permission};
 use odin_lang::{n, t, tf};
 use odin_link::{Guarded, Order};
-use odin_shield::{COLLECT_NAMES, Decision, Kind, Lists, Names, Rules, Status, site_of, style_script};
+use odin_shield::{COLLECT_NAMES, Decision, Kind, Lists, Names, Rules, Status, https_version, site_of, style_script};
 use servo::{UserContentManager, UserScript};
 use url::Url;
 
+use crate::address;
 use crate::browser::{Action, Browser, Load};
 use crate::draw;
+use crate::fallback::Broken;
 use crate::fonts;
 use crate::keys::Command;
 use crate::prefs::Part;
@@ -28,6 +30,7 @@ const SHOWN_HOSTS: usize = 100;
 const TOTAL: &str = "blocked";
 const LOOK_AGAIN: [Duration; 2] = [Duration::from_millis(1500), Duration::from_secs(5)];
 const AFTER_A_TOUCH: Duration = Duration::from_secs(1);
+const TOO_MANY_REDIRECTS: i32 = -310;
 
 #[derive(Default)]
 pub struct State {
@@ -52,6 +55,15 @@ struct Work {
     kind: Lists,
     may_build: bool,
     texts: Option<PathBuf>,
+}
+
+fn is_same_page(url: &Url, address: &str) -> bool {
+    let page = |url: Url| {
+        let mut page = address::without_password(url);
+        page.set_fragment(None);
+        page
+    };
+    Url::parse(address).is_ok_and(|address| page(address) == page(url.clone()))
 }
 
 pub fn build_lists(folder: Option<String>, kind: Option<String>) -> ExitCode {
@@ -267,7 +279,16 @@ impl Browser {
         Rc::new(scripts)
     }
 
-    pub fn better(&self, url: Url) -> Url {
+    pub fn ask_securely(&mut self, index: usize, url: Url) -> Url {
+        let plain = url.scheme() == "http";
+        let better = self.better(url);
+        if plain && better.scheme() == "https" {
+            self.tabs[index].upgraded = Some(better.clone());
+        }
+        better
+    }
+
+    fn better(&self, url: Url) -> Url {
         let decision = self.delegate.shield.borrow_mut().judge(&odin_shield::Request {
             url: url.as_str(),
             page: "",
@@ -296,16 +317,34 @@ impl Browser {
     }
 
     pub fn shielded(&mut self, index: usize, event: Guarded) {
-        let tab = self.tabs[index].id;
-        let mut shield = self.delegate.shield.borrow_mut();
+        let tab = &mut self.tabs[index];
         match event {
-            Guarded::Begun(_) => shield.reset_tab(tab),
-            Guarded::Blocked(url) => shield.count(Some(tab), &url),
-            Guarded::Upgraded(url) => shield.note_upgrade(&url),
+            Guarded::Begun(url) => {
+                tab.upgraded.take_if(|upgraded| !is_same_page(upgraded, &url));
+                self.delegate.shield.borrow_mut().reset_tab(tab.id);
+            }
+            Guarded::Blocked(url) => self.delegate.shield.borrow_mut().count(Some(tab.id), &url),
+            Guarded::Upgraded(url) => tab.upgraded = Url::parse(&url).ok(),
+            Guarded::Looped(url) => self.went_in_circles(index, &url),
         }
         if index == self.active {
             self.window.request_redraw();
         }
+    }
+
+    fn went_in_circles(&mut self, index: usize, url: &str) {
+        let Some(secure) = https_version(url).and_then(|secure| Url::parse(&secure).ok()) else {
+            return;
+        };
+        self.tabs[index].leave_behind();
+        self.forget_view(index);
+        let tab = &mut self.tabs[index];
+        tab.url = address::without_password(secure.clone()).into();
+        tab.title.clear();
+        tab.icon = None;
+        tab.upgraded = Some(secure);
+        self.broke(index, Broken::Error { code: TOO_MANY_REDIRECTS, reason: "ERR_TOO_MANY_REDIRECTS".into() });
+        self.save_session();
     }
 
     pub fn shield_arrived(&mut self, _index: usize) {
@@ -357,12 +396,15 @@ impl Browser {
         });
     }
 
-    pub fn was_upgraded(&self, url: &str) -> bool {
-        self.delegate.shield.borrow().was_upgraded(url)
+    pub fn may_open_plain(&self, id: u64) -> bool {
+        self.place(id).map(|index| &self.tabs[index]).is_some_and(|tab| {
+            let asked = tab.upgraded.as_ref().is_some_and(|upgraded| is_same_page(upgraded, tab.address()));
+            asked && !tab.broken.as_ref().is_some_and(Broken::is_distrust)
+        })
     }
 
     fn open_plain(&mut self, id: u64) {
-        let Some(index) = self.place(id) else {
+        let Some(index) = self.place(id).filter(|_| self.may_open_plain(id)) else {
             return;
         };
         let plain = self.delegate.shield.borrow_mut().open_without_encryption(self.tabs[index].address());
@@ -484,7 +526,7 @@ impl Browser {
             };
             ui.add(Label::new(RichText::new(words).color(color).size(12.5)).wrap());
         }
-        if (failed || loading) && self.was_upgraded(url) {
+        if (failed || loading) && self.may_open_plain(id) {
             self.draw_plain_choice(ui, id);
         }
         ui.add_space(8.0);
@@ -662,7 +704,7 @@ impl Browser {
             "count": report.count,
             "hosts": report.hosts,
             "total": shield.total(),
-            "upgraded": shield.was_upgraded(&tab.url),
+            "upgraded": self.may_open_plain(tab.id),
             "open": self.features.shield.open,
             "sign": middle(self.features.shield.sign),
             "switch": middle(self.features.shield.switch),

@@ -208,6 +208,7 @@ pub struct Tab {
     pub opened: Instant,
     pub context: Option<Rc<OffscreenRenderingContext>>,
     pub panel: Option<String>,
+    pub upgraded: Option<Url>,
 }
 
 impl odin_keep::Tab for Tab {
@@ -930,6 +931,7 @@ impl Browser {
             opened: Instant::now(),
             context: None,
             panel: None,
+            upgraded: None,
         }
     }
 
@@ -1002,7 +1004,7 @@ impl Browser {
     }
 
     pub fn open_view(&mut self, index: usize, url: Url, visit: bool) {
-        let url = self.better(url);
+        let url = self.ask_securely(index, url);
         self.tabs[index].zoom = self.settings.zoom_of(url.as_str(), self.tabs[index].zoom);
         if self.engine_for(&url) == Engine::Chromium {
             self.open_chromium(index, url, visit);
@@ -1223,7 +1225,8 @@ impl Browser {
     }
 
     pub fn load_in(&mut self, index: usize, url: Url) {
-        let url = self.better(url);
+        self.tabs[index].upgraded = None;
+        let url = self.ask_securely(index, url);
         let engine = self.engine_for(&url);
         let tab = &mut self.tabs[index];
         let free = tab.going.is_none() && tab.broken.is_none();
@@ -1455,7 +1458,7 @@ impl Browser {
                 if let Ok(program) = std::env::current_exe() {
                     let mut other = Process::new(program);
                     other.arg("--private").env("ODIN_PROFILE", &self.profile);
-                    system::start_apart(other);
+                    let _ = system::start_apart(other);
                 }
             }
             Command::CloseTab => self.ask_to_close(self.active),

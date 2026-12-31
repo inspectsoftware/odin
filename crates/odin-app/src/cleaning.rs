@@ -22,6 +22,7 @@ use crate::draw;
 use crate::fonts;
 use crate::keys::Command;
 use crate::limits::is_ours;
+use crate::saved::has_databases;
 use crate::theme::{Look, blend};
 use crate::view::{button, dialog, field, heading, line, quiet_button, section, switch};
 
@@ -96,7 +97,7 @@ pub struct State {
     schedule: Schedule,
     storage: Storage,
     engine_cache: Option<Option<u64>>,
-    pub databases: bool,
+    pub databases: Vec<Scope>,
     quick: Option<Quick>,
     quick_fresh: bool,
     quick_busy: bool,
@@ -675,7 +676,9 @@ impl Browser {
         types.set(StorageType::Local | StorageType::Session, storage);
         let names: Vec<String> = data.site_data(types).iter().map(servo::SiteData::name).filter(|name| scope.takes(name)).collect();
         data.clear_site_data(&names.iter().map(String::as_str).collect::<Vec<_>>(), types);
-        self.features.cleaning.databases |= storage && *scope == Scope::All && !self.private;
+        if storage && !self.private && !self.features.cleaning.databases.contains(scope) && has_databases(&self.profile, scope) {
+            self.features.cleaning.databases.push(scope.clone());
+        }
     }
 
     fn known_chromium(&mut self) -> Option<std::rc::Rc<crate::chromium::Link>> {
@@ -1105,7 +1108,7 @@ impl Browser {
             ui.add_space(8.0);
             ui.add(Label::new(RichText::new(t(said)).color(look.danger)).wrap());
         }
-        if self.features.cleaning.databases {
+        if !self.features.cleaning.databases.is_empty() {
             note(ui, &look, t("Some databases of sites are still in use. Odin removes them when you close it."));
         }
         let partly = self.features.cleaning.partly;
@@ -1295,7 +1298,7 @@ impl Browser {
             "partly": state.partly,
             "question": state.asking.as_ref().map(|(question, _)| say(&question.title)),
             "quick": state.quick.is_some(),
-            "databases": state.databases,
+            "databases": !state.databases.is_empty(),
             "scheduled": state.schedule.due().is_some(),
             "places": state.places,
         })

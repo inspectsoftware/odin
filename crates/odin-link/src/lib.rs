@@ -188,6 +188,7 @@ pub enum Guarded {
     Begun(String),
     Blocked(String),
     Upgraded(String),
+    Looped(String),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

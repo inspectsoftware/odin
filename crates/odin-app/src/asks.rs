@@ -314,6 +314,10 @@ impl Browser {
         !dialogs.stopped
     }
 
+    pub fn speaker(&self) -> Option<String> {
+        address::site(&self.tabs[self.place(self.control_of)?].url)
+    }
+
     pub fn can_be_stopped(&self) -> bool {
         self.features.asks.dialogs.get(&self.control_of).is_some_and(|dialogs| dialogs.count >= ENOUGH_DIALOGS)
     }
@@ -495,7 +499,7 @@ impl Browser {
         if let (Ok(program), true) = (std::env::current_exe(), url.starts_with("http")) {
             let mut other = std::process::Command::new(program);
             other.arg("--private").arg(url).env("ODIN_PROFILE", &self.profile);
-            system::start_apart(other);
+            let _ = system::start_apart(other);
         }
     }
 
@@ -941,7 +945,7 @@ impl Browser {
         let places: serde_json::Map<_, _> =
             state.places.iter().map(|(name, place)| (name.clone(), serde_json::json!([place.center().x, place.center().y]))).collect();
         serde_json::json!({
-            "asks": asks, "waiting": state.waiting.len(), "blocked": blocked, "sites": sites, "height": state.height, "places": places,
+            "asks": asks, "waiting": state.waiting.len(), "speaker": self.speaker(), "blocked": blocked, "sites": sites, "height": state.height, "places": places,
             "windows": state.caught.len(), "sources": state.sources.len(),
         })
     }

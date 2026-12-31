@@ -202,20 +202,29 @@ fn existing(path: &Path) -> Result<Vec<u16>, Trouble> {
     }
 }
 
-pub fn open_file(path: &Path) -> Result<(), Trouble> {
-    let file = existing(path)?;
-    let folder = path.parent().map(|folder| wide(folder.as_os_str()));
+fn launch(target: &[u16], folder: Option<&[u16]>, quietly: u32) -> Result<(), Trouble> {
     let _apartment = Apartment::enter();
     let mut call: SHELLEXECUTEINFOW = unsafe { zeroed() };
     call.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
-    call.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
-    call.lpFile = file.as_ptr();
-    call.lpDirectory = folder.as_ref().map_or(null(), |folder| folder.as_ptr());
+    call.fMask = SEE_MASK_NOASYNC | quietly;
+    call.lpFile = target.as_ptr();
+    call.lpDirectory = folder.map_or(null(), <[u16]>::as_ptr);
     call.nShow = SW_SHOWNORMAL;
     match unsafe { ShellExecuteExW(&raw mut call) } {
         0 => Err(Trouble::CannotOpen),
         _ => Ok(()),
     }
+}
+
+pub fn open_file(path: &Path) -> Result<(), Trouble> {
+    let file = existing(path)?;
+    let folder = path.parent().map(|folder| wide(folder.as_os_str()));
+    launch(&file, folder.as_deref(), SEE_MASK_FLAG_NO_UI)
+}
+
+pub fn open_link(url: &str) -> Result<(), Trouble> {
+    let link = wide(url.replace('"', "%22").replace(' ', "%20").as_ref());
+    launch(&link, None, 0)
 }
 
 pub fn show_in_folder(path: &Path) -> Result<(), Trouble> {

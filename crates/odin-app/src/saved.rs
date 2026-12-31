@@ -15,7 +15,7 @@ use odin_keep::{
     About, Ending, Gone, Incident, Journal, Kept, KeptTab, KeptWindow, Reason, Report, Scope, Search, TabSet, TabsAfter, Trouble, Words,
 };
 use odin_lang::{n, t, tf};
-use odin_profile::{Entry, Store};
+use odin_profile::{Databases, Entry, Store};
 use serde::Serialize;
 use servo::StorageType;
 use url::Url;
@@ -81,6 +81,8 @@ const SITE_DATA: [&str; 21] = [
     "chromium/Default/blob_storage",
     "chromium/Default/Shared Dictionary",
 ];
+
+const DATABASES: &str = "gungnir/clientstorage/default_v1";
 
 const PASSING_DATA: [&str; 2] = ["chromium/Default/Session Storage", "chromium/Default/blob_storage"];
 
@@ -188,7 +190,7 @@ pub struct Sweep {
     cookies: bool,
     cache: bool,
     kept: Vec<String>,
-    databases: bool,
+    databases: Vec<Sites>,
 }
 
 pub fn first_sweep(profile: &Path, settings: &Settings, store: &Store) {
@@ -203,6 +205,44 @@ fn empty(profile: &Path, paths: impl IntoIterator<Item = PathBuf>) {
     let parts = paths.into_iter().map(|path| Folder { kind: Kind::Cache, path, only: None }).collect();
     if let Ok(folders) = Folders::new(profile, parts) {
         folders.carry_out(&odin_cleaner::Order::EmptyCache, &Watch::default());
+    }
+}
+
+fn remove(profile: &Path, folders: Vec<PathBuf>) -> bool {
+    empty(profile, folders.clone());
+    folders.iter().map(|folder| profile.join(folder)).fold(true, |gone, folder| {
+        let _ = std::fs::remove_dir(&folder);
+        gone && !folder.exists()
+    })
+}
+
+fn databases_in(profile: &Path) -> Option<Databases> {
+    Databases::open(&profile.join(DATABASES).join("reg.sqlite")).ok()
+}
+
+pub fn has_databases(profile: &Path, sites: &Sites) -> bool {
+    let origins = databases_in(profile).and_then(|databases| databases.origins().ok());
+    match origins {
+        Some(origins) => origins.iter().any(|origin| sites.takes(origin)),
+        None => profile.join(DATABASES).exists(),
+    }
+}
+
+fn forget_databases(profile: &Path, sites: &Sites) {
+    if *sites == Sites::All {
+        empty(profile, ["gungnir/clientstorage".into()]);
+        return;
+    }
+    let Some(databases) = databases_in(profile) else {
+        return;
+    };
+    let mut origins = databases.origins().unwrap_or_default();
+    origins.retain(|origin| {
+        let folders = databases.folders(origin).ok().filter(|_| sites.takes(origin));
+        folders.is_some_and(|folders| remove(profile, folders.iter().map(|folder| Path::new(DATABASES).join(folder)).collect()))
+    });
+    if !origins.is_empty() {
+        let _ = databases.forget(&origins);
     }
 }
 
@@ -233,7 +273,7 @@ impl Sweep {
             cookies: clear.cookies,
             cache: clear.cache,
             kept: settings.keep_cookies.clone(),
-            databases: false,
+            databases: Vec::new(),
         }
     }
 
@@ -242,8 +282,8 @@ impl Sweep {
         if self.history {
             empty(&self.profile, paths(&TRACES));
         }
-        if self.databases {
-            empty(&self.profile, paths(&["gungnir/clientstorage"]));
+        for sites in &self.databases {
+            forget_databases(&self.profile, sites);
         }
         if self.cache {
             empty(&self.profile, paths(&CACHES));
@@ -258,6 +298,7 @@ impl Sweep {
 
     fn forget_some(&self, sites: &Sites) {
         empty(&self.profile, PASSING_DATA.map(PathBuf::from));
+        forget_databases(&self.profile, sites);
         forget_logins(&self.profile.join("gungnir/auth_cache.json"), sites);
         let chromium = Path::new("chromium/Default");
         let _ = odin_profile::forget_chromium_cookies(&self.profile.join(chromium).join("Network/Cookies"), |host| sites.takes(host));
@@ -265,10 +306,7 @@ impl Sweep {
         let goes = |name: &String| host_of_database(name).is_some_and(|host| sites.takes(host));
         let names = std::fs::read_dir(self.profile.join(&databases)).into_iter().flatten().flatten();
         let list: Vec<PathBuf> = names.filter_map(|entry| entry.file_name().into_string().ok()).filter(goes).map(|name| databases.join(name)).collect();
-        empty(&self.profile, list.clone());
-        for folder in list {
-            let _ = std::fs::remove_dir(self.profile.join(folder));
-        }
+        remove(&self.profile, list);
     }
 }
 
@@ -469,7 +507,7 @@ impl Browser {
     }
 
     pub fn last_sweep(&self) -> Option<Sweep> {
-        let sweep = || Sweep { databases: self.features.cleaning.databases, ..Sweep::of(&self.profile, &self.settings, self.features.saved.history_gone) };
+        let sweep = || Sweep { databases: self.features.cleaning.databases.clone(), ..Sweep::of(&self.profile, &self.settings, self.features.saved.history_gone) };
         (!self.private).then(sweep)
     }
 
@@ -1137,7 +1175,7 @@ impl Browser {
         if let Some(journal) = self.features.saved.journal.as_ref().filter(|_| !self.test) {
             let mut explorer = Process::new("explorer.exe");
             explorer.arg(journal.folder());
-            system::start_apart(explorer);
+            let _ = system::start_apart(explorer);
         }
     }
 

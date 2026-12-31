@@ -16,6 +16,7 @@ mod frame;
 mod keys;
 mod limits;
 mod page;
+mod outside;
 mod over;
 mod palette;
 mod panels;
@@ -61,6 +62,9 @@ fn profile_folder() -> PathBuf {
 }
 
 fn main() -> ExitCode {
+    if let Some(done) = outside::serve(std::env::args_os().skip(1)) {
+        return done;
+    }
     let mut arguments = std::env::args_os().skip(1).map(|argument| argument.to_string_lossy().into_owned());
     let mut private = false;
     let mut urls = Vec::new();

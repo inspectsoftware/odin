@@ -19,7 +19,7 @@ const RESTLESS: &str = "<!doctype html><title>Restless</title><style>p{float:lef
 document.cookie='rune=HUGINN;max-age=9999';for(let i=0;i<4000;i++)document.write('<p>.</p>');const all=document.getElementsByTagName('p');
 let n=0;(function turn(){n++;for(const p of all)p.style.background=n%2?'#fc0':'#246';requestAnimationFrame(turn)})()</script>";
 const KEEPER: &str = "<!doctype html><title>Keeper</title><script>document.cookie='rune=MIMISBRUNNR;max-age=9999';localStorage.rune='MIMISBRUNNR';
-try{let r=indexedDB.open('MIMISBRUNNR');r.onupgradeneeded=()=>r.result.createObjectStore('MIMISBRUNNR')}catch{}</script>";
+try{let r=indexedDB.open('MIMISBRUNNR');r.onupgradeneeded=()=>r.result.createObjectStore('MIMISBRUNNR');r.onsuccess=()=>{window.stored='all'}}catch{}</script>";
 
 fn serve() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -484,6 +484,160 @@ fn a_dead_page_of_the_history_does_not_touch_the_page_in_front() {
     odin.until("the lost page loads again", title_is("Keeper"));
     odin.until_script("String(window.kept)", "undefined");
     odin.quit();
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+fn databases_in(folder: &Path) -> usize {
+    let clusters = std::fs::read_dir(folder.join("gungnir/clientstorage/default_v1/bottles")).into_iter().flatten().flatten();
+    clusters.flat_map(|cluster| std::fs::read_dir(cluster.path()).unwrap()).count()
+}
+
+fn makes_databases(odin: &mut Odin, folder: &Path, sites: &[&str]) {
+    let before = databases_in(folder);
+    for site in sites {
+        odin.ask(json!({ "do": "open", "text": format!("{site}/keeper") }));
+        odin.until("the page opens", title_is("Keeper"));
+        odin.until_script("String(window.stored)", "all");
+    }
+    assert_eq!(databases_in(folder), before + sites.len());
+}
+
+#[test]
+fn only_the_databases_of_kept_sites_stay() {
+    let site = serve();
+    let other = site.replace("127.0.0.1", "localhost");
+    let folder = profile("databases");
+    let mut odin = Odin::start(&folder);
+    odin.ask(json!({ "do": "set", "settings": { "clear_on_exit": { "cookies": true }, "keep_cookies": ["localhost"] } }));
+    makes_databases(&mut odin, &folder, &[&site, &other]);
+    odin.quit();
+    assert_eq!(databases_in(&folder), 1);
+
+    let mut odin = Odin::start(&folder);
+    makes_databases(&mut odin, &folder, &[&site]);
+    odin.quit();
+    assert_eq!(databases_in(&folder), 1);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+fn place(state: &Value, name: &str) -> Value {
+    state["features"]["cleaning"]["places"][name].clone()
+}
+
+#[test]
+fn cleaning_removes_the_databases_of_the_other_sites() {
+    let site = serve();
+    let other = site.replace("127.0.0.1", "localhost");
+    let folder = profile("cleaning");
+    let mut odin = Odin::start(&folder);
+    odin.ask(json!({ "do": "resize", "width": 1360, "height": 1000 }));
+    odin.ask(json!({ "do": "set", "settings": { "keep_cookies": ["localhost"] } }));
+    makes_databases(&mut odin, &folder, &[&site, &other]);
+    odin.ask(json!({ "do": "open", "text": "odin://cleaner" }));
+    let mut state = odin.until("the space is measured", |state| place(state, "sites").is_array());
+    let picks_sites = |state: &Value| state["features"]["cleaning"]["picked"].as_array().is_some_and(|picked| picked.contains(&json!("sites")));
+    if !picks_sites(&state) {
+        let row = place(&state, "sites");
+        odin.ask(json!({ "do": "click", "x": row[0], "y": row[1] }));
+        state = odin.until("the data of sites is picked", picks_sites);
+    }
+    let go = place(&state, "go");
+    odin.ask(json!({ "do": "click", "x": go[0], "y": go[1] }));
+    let state = odin.until("Odin asks or cleans", |state| state["features"]["cleaning"]["question"].is_string() || state["features"]["cleaning"]["databases"] == true);
+    if state["features"]["cleaning"]["question"].is_string() {
+        let state = odin.until("the answer can be given", |state| place(state, "yes").is_array());
+        let yes = place(&state, "yes");
+        odin.ask(json!({ "do": "click", "x": yes[0], "y": yes[1] }));
+    }
+    odin.until("the databases wait for the end", |state| state["features"]["cleaning"]["databases"] == true);
+    assert_eq!(databases_in(&folder), 2);
+    odin.quit();
+    assert_eq!(databases_in(&folder), 1);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+fn proxy_without_encryption() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().map_while(Result::ok) {
+            let mut request = [0; 4096];
+            let count = stream.read(&mut request).unwrap_or(0);
+            if !request[..count].starts_with(b"CONNECT old.example:80 ") {
+                let _ = write!(stream, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                continue;
+            }
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\n\r\n");
+            let _ = stream.read(&mut request);
+            let body = "<!doctype html><title>Plain page</title>";
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    address
+}
+
+#[test]
+fn a_site_loses_its_encryption_only_when_the_user_says_so() {
+    let proxy = proxy_without_encryption();
+    let folder = profile("plain");
+    let mut odin = Odin::start_with(&folder, &[], &[("HTTP_PROXY", Path::new(&proxy)), ("HTTPS_PROXY", Path::new(&proxy))]);
+    let failed = |address: &'static str| move |state: &Value| shown(state)["crashed"].is_string() && shown(state)["url"] == address;
+    let upgraded = |state: &Value| state["features"]["shield"]["upgraded"] == true;
+
+    for _ in 0..12 {
+        odin.ask(json!({ "do": "open", "text": "http://old.example/a" }));
+    }
+    let state = odin.until("the encrypted address does not open", failed("https://old.example/a"));
+    assert!(upgraded(&state));
+
+    odin.ask(json!({ "do": "open", "text": "https://old.example/b" }));
+    let state = odin.until("the other page does not open", failed("https://old.example/b"));
+    assert!(!upgraded(&state), "the user asked for encryption");
+
+    odin.ask(json!({ "do": "open", "text": "http://old.example/a" }));
+    let state = odin.until("the way without encryption is offered", |state| failed("https://old.example/a")(state) && upgraded(state));
+    let plain = state["features"]["shield"]["plain"].clone();
+    odin.ask(json!({ "do": "click", "x": plain[0], "y": plain[1] }));
+    let state = odin.until("the user opens the site without encryption", title_is("Plain page"));
+    assert_eq!(state["address"], "http://old.example/a");
+    odin.quit();
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_question_names_the_page_that_asks() {
+    let site = serve();
+    let other = site.replace("127.0.0.1", "localhost");
+    let folder = profile("speaker");
+    let mut odin = Odin::start(&folder);
+    odin.ask(json!({ "do": "resize", "width": 1360, "height": 860 }));
+    odin.ask(json!({ "do": "set", "settings": { "panels": [{ "id": "own", "name": "Runes", "url": format!("{other}/ask"), "icon": null }] } }));
+    odin.ask(json!({ "do": "open", "text": site }));
+    odin.until("the page opens", title_is("First page"));
+    odin.ask(json!({ "do": "click", "x": 25, "y": 187 }));
+    let state = odin.until("the page in the panel asks", |state| state["control"] == true);
+    assert_eq!(state["active"], 0);
+    assert!(state["features"]["asks"]["speaker"].as_str().unwrap().starts_with("localhost"));
+    odin.key("Escape");
+    odin.until("the question is answered", |state| state["tabs"][1]["title"] == "no");
+    odin.quit();
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn files_are_opened_by_a_program_of_their_own() {
+    let folder = profile("outside");
+    let open = |file: &Path| Command::new(env!("CARGO_BIN_EXE_odin")).arg("--open-file").arg(file).status().unwrap().code();
+    assert_eq!(open(&folder.join("no.cmd")), Some(2));
+    let script = folder.join("two words.cmd");
+    std::fs::write(&script, "@echo opened> \"%~dp0done.txt\"\r\n").unwrap();
+    assert_eq!(open(&script), Some(0));
+    let start = Instant::now();
+    while !std::fs::read_to_string(folder.join("done.txt")).is_ok_and(|text| text.starts_with("opened")) {
+        assert!(start.elapsed() < Duration::from_secs(20), "the file was not opened");
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    std::thread::sleep(Duration::from_millis(500));
     std::fs::remove_dir_all(folder).unwrap();
 }
 
