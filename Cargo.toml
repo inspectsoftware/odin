@@ -1,0 +1,54 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["fallback", "gungnir", "spikes"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+
+[workspace.dependencies]
+egui = "0.34.3"
+egui_glow = { version = "0.34.3", features = ["winit"] }
+egui-winit = { version = "0.34.3", default-features = false, features = ["accesskit", "clipboard"] }
+euclid = "0.22"
+rfd = { version = "0.18", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "logging", "std", "tls12"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+psl = "2.1"
+resvg = { version = "0.50", default-features = false }
+servo = { version = "=0.9.0", default-features = false, features = ["aws-lc-rs", "bundled", "clipboard", "js_jit", "multiprocess", "harfrust", "webgl", "no-wgl", "subtlecrypto", "brotli-compression-stream"] }
+servo-base = "=0.9.0"
+rusqlite = { version = "0.38", features = ["bundled", "functions"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sys-locale = "0.3"
+url = "2.5"
+windows = "0.62"
+winit = "0.30.13"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Pipes", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+winresource = "0.1"
+mozangle = { version = "=0.7.1", features = ["egl"] }
+odin-cleaner = { path = "crates/odin-cleaner" }
+odin-control = { path = "crates/odin-control" }
+odin-downloads = { path = "crates/odin-downloads" }
+odin-keep = { path = "crates/odin-keep" }
+odin-keys = { path = "crates/odin-keys" }
+odin-lang = { path = "crates/odin-lang" }
+odin-link = { path = "crates/odin-link" }
+odin-mods = { path = "crates/odin-mods" }
+odin-profile = { path = "crates/odin-profile" }
+odin-shield = { path = "crates/odin-shield" }
+odin-sounds = { path = "crates/odin-sounds" }
+
+[patch.crates-io]
+ipc-channel = { path = "gungnir/ipc-channel" }
+servo-constellation = { path = "gungnir/servo-constellation" }
+servo-net = { path = "gungnir/servo-net" }
+servo-paint = { path = "gungnir/servo-paint" }
+
+[profile.release]
+debug = false
+strip = "debuginfo"

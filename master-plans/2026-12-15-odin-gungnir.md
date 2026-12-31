@@ -2,6 +2,8 @@
 
 This plan supersedes `master-plans/2026-12-15-odin-browser.md` (the Gecko-fork plan). The owner changed the engine direction on 2026-12-15, after that plan was confirmed. Decisions from the old plan that don't depend on the engine carry over where this plan says so.
 
+Changed by the owners on 2026-12-30: Odin 1.0 ships in 13 languages (F17) instead of en-US only. Sync and accounts stay out of the product and are not planned.
+
 ## Unverified
 
 | # | Claim | What verifies it | Phase |
@@ -66,6 +68,17 @@ The owner supplied no references beyond the seed. The decisions were made over t
 - The HTTP disk cache is unfinished.
 - WPT test-level pass rate is 67.3%.
 - Speedometer 3.1 scores 11.84.
+- Found while building the shell on 0.9.0, each needs a change in the engine:
+  - The embedder isn't told whether a connection was verified, so Odin can't show a lock.
+  - There is no interface for find in page or for downloads.
+  - `LoadUrl` is dropped without a message while another load is pending, and a pending load can't be cancelled. The first half is fixed in `gungnir/`, see `GUNGNIR.md`.
+  - Cookies reach the disk only on a clean exit. Fixed in `gungnir/`, see `GUNGNIR.md`.
+  - The first click on an unfocused `<select>` opens its list and closes it at once, because every focus event except `blur` hides it (`htmlselectelement.rs`, `handle_event`). Odin repeats the press.
+  - Without the `no-wgl` feature WebGL runs on the OpenGL driver itself. On an NVIDIA card every WebGL context crashed `nvoglv64.dll` and the whole browser with it, YouTube included. Odin builds with `no-wgl` (ANGLE on Direct3D 11). WebGL still runs in the main process, so a crash of a graphics driver still ends Odin.
+  - Going back from a page that has not finished loading reports no load status for the page that returns. Odin asks it for `document.readyState`.
+  - `mask-image` and `background-clip: text` are not drawn. Icons on Wikipedia are black squares, and the headline of atomalabs.org is a filled box.
+  - Closing the browser could wait for ever, and cookies were lost with it. The causes and the fixes are in `gungnir/GUNGNIR.md`. As a last resort Odin ends itself after 10 seconds.
+  - Without `config_dir`, `temporary_storage` still leaves a cache in `%TEMP%`, so private windows keep it off, together with IndexedDB.
 
 **Strengths to build on.**
 - Canvas 2D already renders on the CPU through `vello_cpu`, which helps uniformity.
@@ -191,6 +204,13 @@ The owner supplied no references beyond the seed. The decisions were made over t
 - Outputs a pass/fail report plus the signed compatibility list that F3 uses.
 - *Test:* rerunning against a fixed site corpus gives a stable verdict (flake rate under 2%).
 
+**F17. Languages.**
+- The interface ships in English, Russian, Ukrainian, German, Spanish, French, Polish, Italian, Portuguese, Turkish, Chinese, Japanese and Korean. The dictionaries come from the Electron version of Odin.
+- The English text is the key. A missing translation shows the English text.
+- The default follows the language of Windows. Settings can pick another one, and the change applies without a restart.
+- Chinese, Japanese and Korean glyphs come from Windows fonts, loaded for the interface only and never exposed to web content (F6).
+- *Test:* every dictionary has every key, and no text is cut in the main screens in any language.
+
 ### Non-functional
 
 **N1. Security latency.**
@@ -266,7 +286,7 @@ The owner supplied no references beyond the seed. The decisions were made over t
 | F16 | Consent banners, geo variants, A/B tests, lazy loading | Pre-seeded consent, fixed region, multiple runs with diff masks, and a scroll-to-bottom step | Lab design |
 | F16 | Site needs login for core content | Excluded from the automatic gate and checked by hand with test accounts. Listed in `docs/compat.md` | Manual |
 | N2 | Uniform timers slow benchmark harnesses | Benchmarks run with the shipped configuration. A score is reported only if the harness completes | V4 |
-| N4 | egui IME issues | Only en-US is supported in 1.0. IME support is a known gap (Out of Scope) | Manual |
+| N4 | egui IME issues | Typing Chinese, Japanese and Korean into the address bar and settings must work through the Windows IME. Bugs in egui are fixed or patched before 1.0 | Manual, in all three languages |
 | N4 | Reduced motion, high contrast, dark mode | The egui theme follows Windows settings, and animations respect reduced motion | Manual |
 
 ## Tech Stack
@@ -334,7 +354,7 @@ The owner supplied no references beyond the seed. The decisions were made over t
   - HTML rendered by Gungnir would let CSS mods work, but the UI would wait on Gungnir's stability and accessibility.
   - Slint has a declarative UI, but the owner chose egui.
 - *Cost:*
-  - Known IME bugs, so 1.0 is en-US only.
+  - Known IME bugs, which F17 needs fixed for Chinese, Japanese and Korean.
   - Mods become data-only.
   - Compositing Servo's GL output and CEF textures into one window is unproven (G3, Phase 0 spike).
 
@@ -396,7 +416,7 @@ odin.exe  (browser / broker process, unsandboxed, Medium IL)
 - `inspectsoftware/odin` is a Cargo workspace:
   - `odin-app`: the egui shell. `odin-bifrost`: the router and compatibility list. `odin-fallback`: the cdylib with `RunWinMain`.
   - `odin-sandbox`: LPAC, job objects, mitigations and the launcher. `odin-net`: the adblock, DoH, Safe Browsing and HTTPS-only hooks. `odin-privacy`: uniformity profiles and the font set.
-  - `odin-profile`: storage and cookie sync. `odin-mods`: schema, validator and registry. `odin-update`. `odin-crash`.
+  - `odin-lang`: dictionaries and the choice of language. `odin-profile`: storage, and cookie handover between the two engines (F5). `odin-mods`: schema, validator and registry. `odin-update`. `odin-crash`.
   - `xtask`: `compat`, `bundle`, `release` and `sign-manifest`.
   - `installer/odin.iss`.
 - Gungnir is pulled in as a git dependency pinned by commit.
@@ -448,7 +468,7 @@ The roadmap in Phase 5 gets re-estimated from these numbers.
 **Steps:**
 1. Create the workspace skeleton.
 2. Build the Gungnir sync workflow (monthly merge PR) and the mozjs bump workflow.
-3. Build the egui shell: tabs, URL bar, navigation, history and bookmarks.
+3. Build the egui shell: tabs, URL bar, navigation, history and bookmarks, in all languages of F17.
 4. Profile store.
 5. Inno Setup installer, `odin-update`, the signing pipeline (SignPath plus the Ed25519 manifest) and the release workflow. These come early so the developer dogfoods real updates from day one.
 
@@ -594,7 +614,8 @@ This is the longest phase. It can overlap Phase 6.
 **P15. Top-sites lists contain non-browsable domains.**
 - *Countermeasure:* filter to 200 HTML documents (F16).
 
-**P16. egui IME bugs.** These limit non-Latin input. 1.0 targets en-US only, and IME support is tracked for 1.x.
+**P16. egui IME bugs.** These limit Chinese, Japanese and Korean input, which F17 needs.
+- *Countermeasure:* test the IME in Phase 1 with the address bar, and carry a patch for egui if upstream has no fix.
 
 **P17. The 15 GB machine.** Linking Servo, mozjs and WebRender in release mode may come close to the RAM limit.
 - *Countermeasures:* sccache, `CARGO_BUILD_JOBS=8` if linking runs out of memory, and release builds in CI.
@@ -655,9 +676,9 @@ This is the longest phase. It can overlap Phase 6.
 
 - WebExtensions (owner decision for 1.0).
 - Code-running mods (WASM).
-- Sync and accounts.
+- Sync and accounts (not planned for later either).
 - macOS, Linux, ARM64 and mobile.
-- Locales other than en-US, and IME polish.
+- Languages beyond the 13 of F17, and right-to-left layouts.
 - Built-in VPN or Tor.
 - AI features.
 - EME/Widevine in Gungnir.

@@ -1,0 +1,23 @@
+[package]
+name = "odin-fallback"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+
+[lib]
+name = "odin_fallback"
+crate-type = ["cdylib"]
+
+[dependencies]
+cef = { version = "=158.1.1", default-features = false, features = ["sandbox"] }
+odin-link = { path = "../crates/odin-link" }
+odin-shield = { path = "../crates/odin-shield", default-features = false }
+serde_json = "1"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_System_Console", "Win32_System_Threading"] }
+
+[profile.release]
+debug = false
+strip = "debuginfo"
+
+[workspace]

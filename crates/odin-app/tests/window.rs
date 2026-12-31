@@ -1,0 +1,678 @@
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+const FIRST: &str = "<!doctype html><title>First page</title><style>body{margin:0;background:#246}a{position:absolute;left:0;top:0;width:200px;height:100px;background:#fc0}
+input{position:absolute;left:0;top:120px;width:300px;height:40px}#blank{left:220px}</style><a href=/second>second</a><a id=blank href=/third target=_blank>third</a><input id=field>
+<div style=height:3000px></div>";
+
+const MOUSE: &str = "<!doctype html><title>Mouse</title><style>*{position:absolute;left:0;width:200px;height:80px}#file{top:100px}#full{top:200px;background:#8a6}</style>
+<div id=area style=background:#eee></div><input type=file id=file><div id=full></div><select style=left:220px><option>one<option>two</select><input type=color style=left:220px;top:100px>
+<script>let log=[];area.onpointerdown=e=>log.push('down'+e.button);area.onpointerup=e=>log.push('up'+e.button);area.onmousemove=e=>{window.held=e.buttons}
+full.onclick=()=>full.requestFullscreen()</script>";
+const RESTLESS: &str = "<!doctype html><title>Restless</title><style>p{float:left;margin:1px;width:9px;height:9px;border:1px solid #333}</style><script>
+document.cookie='rune=HUGINN;max-age=9999';for(let i=0;i<4000;i++)document.write('<p>.</p>');const all=document.getElementsByTagName('p');
+let n=0;(function turn(){n++;for(const p of all)p.style.background=n%2?'#fc0':'#246';requestAnimationFrame(turn)})()</script>";
+const KEEPER: &str = "<!doctype html><title>Keeper</title><script>document.cookie='rune=MIMISBRUNNR;max-age=9999';localStorage.rune='MIMISBRUNNR';
+try{let r=indexedDB.open('MIMISBRUNNR');r.onupgradeneeded=()=>r.result.createObjectStore('MIMISBRUNNR')}catch{}</script>";
+
+fn serve() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().map_while(Result::ok) {
+            std::thread::spawn(move || {
+                let mut stream = stream;
+                let mut request = [0; 4096];
+                let count = stream.read(&mut request).unwrap_or(0);
+                let text = String::from_utf8_lossy(&request[..count]).into_owned();
+                let body = match text.split(' ').nth(1) {
+                    Some("/") => FIRST,
+                    Some("/second") => "<!doctype html><title>Second page</title><p>two",
+                    Some("/third") => "<!doctype html><title>Third page</title><p>three",
+                    Some("/ask") => "<!doctype html><title>Asking</title><script>setTimeout(()=>{document.title=confirm('Sure?')?'yes':'no'},50)</script>",
+                    Some("/mouse") => MOUSE,
+                    Some("/uninvited") => "<!doctype html><title>Uninvited</title><script>window.open('/third')</script>",
+                    Some("/thief") => "<!doctype html><title>Thief</title><script>setTimeout(()=>{location.href='file:///C:/Windows/win.ini'},50)</script>",
+                    Some("/keeper") => KEEPER,
+                    Some("/runaway") => "<!doctype html><title>Runaway</title><script>onload=()=>setTimeout(()=>{location.href='/hang'},100)</script>",
+                    Some("/hang") => {
+                        std::thread::sleep(Duration::from_secs(600));
+                        return;
+                    }
+                    Some("/heavy") => "<!doctype html><title>Heavy page</title><img src='/hang'>",
+                    Some("/drawing") => {
+                        "<!doctype html><title>Nothing drawn</title><canvas id=c></canvas><script>const gl=c.getContext('webgl');\
+                         gl.clearColor(1,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);const p=new Uint8Array(4);\
+                         gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,p);if(p.join()=='255,0,0,255')document.title='Drawn'</script>"
+                    }
+                    Some("/restless") => RESTLESS,
+                    Some("/words") => "<!doctype html><title>Words</title><p>A Rune and another <b>rune</b>.<p style='display:none'>rune</p><p>Runes</p>",
+                    Some("/slow") => {
+                        std::thread::sleep(Duration::from_secs(2));
+                        "<!doctype html><title>Slow page</title>"
+                    }
+                    _ => "",
+                };
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            });
+        }
+    });
+    address
+}
+
+const CLOSED: [(&str, &str); 4] = [
+    ("HTTP_PROXY", "http://127.0.0.1:9"),
+    ("HTTPS_PROXY", "http://127.0.0.1:9"),
+    ("NO_PROXY", "localhost,127.0.0.1"),
+    ("ODIN_HOSTS", "MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE *.localhost, EXCLUDE 127.0.0.1"),
+];
+
+struct Odin {
+    child: Child,
+    orders: Option<ChildStdin>,
+    answers: Receiver<Value>,
+}
+
+impl Odin {
+    fn start(profile: &Path) -> Self {
+        Self::start_with(profile, &[], &[])
+    }
+
+    fn start_with(profile: &Path, arguments: &[&str], names: &[(&str, &Path)]) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_odin"))
+            .envs(CLOSED)
+            .envs(names.iter().copied())
+            .args(arguments)
+            .env("ODIN_TEST", "1")
+            .env("ODIN_PROFILE", profile)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let output = BufReader::new(child.stdout.take().unwrap());
+        let (sender, answers) = channel();
+        std::thread::spawn(move || {
+            for line in output.lines().map_while(Result::ok) {
+                if let Ok(value) = serde_json::from_str(&line)
+                    && sender.send(value).is_err()
+                {
+                    return;
+                }
+            }
+        });
+        Self { orders: child.stdin.take(), child, answers }
+    }
+
+    fn ask(&mut self, order: Value) -> Value {
+        writeln!(self.orders.as_mut().unwrap(), "{order}").unwrap();
+        self.answers.recv_timeout(Duration::from_secs(40)).unwrap_or_else(|_| panic!("no answer to {order}"))
+    }
+
+    fn key(&mut self, keys: &str) {
+        self.ask(json!({ "do": "key", "keys": keys }));
+    }
+
+    fn state(&mut self) -> Value {
+        self.ask(json!({ "do": "state" }))
+    }
+
+    fn until(&mut self, what: &str, check: impl Fn(&Value) -> bool) -> Value {
+        let start = Instant::now();
+        loop {
+            let state = self.state();
+            if check(&state) {
+                return state;
+            }
+            assert!(start.elapsed() < Duration::from_secs(30), "{what}: {state:#}");
+            std::thread::sleep(Duration::from_millis(60));
+        }
+    }
+
+    fn click(&mut self, x: f64, y: f64) {
+        let area = self.state()["area"].clone();
+        let (left, top) = (area[0].as_f64().unwrap(), area[1].as_f64().unwrap());
+        self.ask(json!({ "do": "click", "x": left + x, "y": top + y }));
+    }
+
+    fn script(&mut self, code: &str) -> String {
+        self.ask(json!({ "do": "script", "code": code }))["value"].as_str().unwrap_or_default().to_owned()
+    }
+
+    fn until_script(&mut self, code: &str, expected: &str) {
+        let start = Instant::now();
+        loop {
+            let value = self.script(code);
+            if value.contains(expected) {
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "{code} gives {value}, not {expected}");
+            std::thread::sleep(Duration::from_millis(60));
+        }
+    }
+
+    fn until_page(&mut self, code: &str, expected: &str) {
+        let start = Instant::now();
+        loop {
+            let value = self.ask(json!({ "do": "script", "code": code }))["value"].to_string();
+            if value.contains(expected) {
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "{code} gives {value}, not {expected}");
+            std::thread::sleep(Duration::from_millis(60));
+        }
+    }
+
+    fn quit(mut self) {
+        self.ask(json!({ "do": "quit" }));
+        let start = Instant::now();
+        while self.child.try_wait().unwrap().is_none() {
+            assert!(start.elapsed() < Duration::from_secs(20), "Odin does not close");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+impl Drop for Odin {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn shown(state: &Value) -> &Value {
+    &state["tabs"][state["active"].as_u64().unwrap() as usize]
+}
+
+fn title_is(title: &'static str) -> impl Fn(&Value) -> bool {
+    move |state| shown(state)["title"] == title && shown(state)["loading"] == false
+}
+
+fn profile(name: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("odin-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+#[test]
+fn a_day_with_odin() {
+    let site = serve();
+    let folder = profile("day");
+    let mut odin = Odin::start(&folder);
+    let state = odin.state();
+    assert_eq!(shown(&state)["page"], "Start");
+
+    odin.ask(json!({ "do": "open", "text": site.trim_start_matches("http://") }));
+    odin.until("the first page opens", title_is("First page"));
+
+    odin.click(50.0, 140.0);
+    odin.ask(json!({ "do": "type", "text": "Huginn" }));
+    odin.until_script("document.querySelector('#field').value", "Huginn");
+    odin.ask(json!({ "do": "compose", "steps": ["ko", "こ"], "text": "渡り鴉" }));
+    odin.until_script("document.querySelector('#field').value", "Huginn渡り鴉");
+
+    odin.click(50.0, 50.0);
+    odin.until("a link opens", title_is("Second page"));
+    odin.key("alt+ArrowLeft");
+    odin.until("back works", title_is("First page"));
+    odin.key("alt+ArrowRight");
+    odin.until("forward works", title_is("Second page"));
+    odin.key("alt+ArrowLeft");
+    odin.until("back works again", title_is("First page"));
+
+    odin.click(260.0, 50.0);
+    let state = odin.until("a new tab opens", title_is("Third page"));
+    assert_eq!(state["tabs"].as_array().unwrap().len(), 2);
+
+    odin.key("ctrl+KeyD");
+    odin.until("the bookmark is kept", |state| state["bookmarked"] == true);
+    odin.key("ctrl+KeyW");
+    let state = odin.until("the tab closes", title_is("First page"));
+    assert_eq!(state["tabs"].as_array().unwrap().len(), 1);
+    odin.key("ctrl+shift+KeyT");
+    odin.until("the tab comes back", title_is("Third page"));
+
+    odin.key("ctrl+Equal");
+    odin.until("zoom works", |state| shown(state)["zoom"].as_f64().unwrap() > 1.05);
+
+    odin.key("ctrl+KeyT");
+    odin.until("a new tab is empty", |state| shown(state)["page"] == "Start" && state["editing"] == true);
+    odin.ask(json!({ "do": "type", "text": "Second" }));
+    odin.until("history is suggested", |state| state["suggestions"] == 2);
+    odin.key("ArrowDown");
+    odin.until("the arrow is taken", |_| true);
+    odin.key("Enter");
+    odin.until("the suggestion opens", title_is("Second page"));
+
+    odin.ask(json!({ "do": "open", "text": format!("{site}/ask") }));
+    odin.until("the page asks", |state| state["control"] == true);
+    odin.key("Escape");
+    odin.until("the question is answered", title_is("no"));
+
+    odin.key("ctrl+KeyH");
+    odin.until("history opens", |state| shown(state)["page"] == "History");
+    odin.ask(json!({ "do": "set", "settings": { "language": "ja", "appearance": { "own": { "theme": "bone" } } } }));
+    odin.until("the language changes", |state| state["language"] == "ja" && shown(state)["title"] == "履歴");
+    let state = odin.state();
+    let count = state["tabs"].as_array().unwrap().len();
+    odin.quit();
+
+    let mut odin = Odin::start(&folder);
+    let state = odin.until("the tabs come back", |state| state["tabs"].as_array().unwrap().len() == count);
+    assert_eq!(state["language"], "ja");
+    assert_eq!(state["tabs"][0]["awake"], false);
+    odin.key("ctrl+Digit1");
+    odin.until("a kept tab wakes up", title_is("First page"));
+    odin.quit();
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn the_start_page_can_be_arranged() {
+    let site = serve();
+    let folder = profile("start");
+    let mut odin = Odin::start(&folder);
+    odin.ask(json!({ "do": "resize", "width": 1360, "height": 860 }));
+    odin.until("the stars come together", |state| state["mark"]["pictures"].as_u64() > Some(20) && state["mark"]["arriving"] == false);
+    assert_eq!(odin.state()["mark"]["failed"], false);
+
+    let tile = |state: &Value, index: usize| state["tiles"][index].clone();
+    let state = odin.state();
+    let (from, to) = (tile(&state, 0), tile(&state, 3));
+    odin.ask(json!({ "do": "drag", "x": from[0], "y": from[1], "to_x": to[0], "to_y": to[1] }));
+    odin.until("a tile is moved", |state| state["dials"] == json!(["Wikipedia", "GitHub", "YouTube", "Reddit", "Twitch", "Steam"]));
+
+    let last = tile(&odin.state(), 6);
+    odin.ask(json!({ "do": "click", "x": last[0], "y": last[1] }));
+    odin.state();
+    odin.ask(json!({ "do": "type", "text": site }));
+    odin.key("Enter");
+    odin.until("a site is added", |state| state["dials"][6] == "127.0.0.1");
+    odin.ask(json!({ "do": "click", "x": last[0], "y": last[1] }));
+    odin.until("the added site opens", title_is("First page"));
+    odin.until("the pictures of the stars are given back", |state| state["mark"]["size"].is_null());
+    odin.quit();
+
+    let mut odin = Odin::start(&folder);
+    assert_eq!(odin.state()["dials"][6], "127.0.0.1");
+    odin.quit();
+}
+
+fn count(state: &Value) -> usize {
+    state["tabs"].as_array().unwrap().len()
+}
+
+#[test]
+fn the_mouse_and_files_reach_the_page() {
+    let site = serve();
+    let folder = profile("mouse");
+    let mut odin = Odin::start(&folder);
+    odin.ask(json!({ "do": "open", "text": format!("{site}/mouse") }));
+    odin.until("the page opens", title_is("Mouse"));
+
+    let area = odin.state()["area"].clone();
+    let at = |x: f64, y: f64| (area[0].as_f64().unwrap() + x, area[1].as_f64().unwrap() + y);
+    let (x, y) = at(50.0, 40.0);
+    odin.ask(json!({ "do": "click", "x": x, "y": y, "right": true }));
+    odin.until("the menu of the page opens", |state| state["control"] == true && state["pressed"] == 0);
+    odin.key("Escape");
+    odin.until("the menu closes", |state| state["control"] == false);
+    odin.click(60.0, 40.0);
+    odin.ask(json!({ "do": "move", "x": x + 20.0, "y": y }));
+    odin.until_script("log.join()", "down2,up2,down0,up0");
+    odin.until_script("'held '+window.held", "held 0");
+    assert!(odin.script("String(screen.width>300&&screen.availHeight>200)").contains("true"));
+
+    let file = folder.join("runes.txt");
+    std::fs::write(&file, "ansuz").unwrap();
+    odin.ask(json!({ "do": "files", "paths": [file] }));
+    odin.click(30.0, 110.0);
+    odin.until_script("file.files.length?file.files[0].name:''", "runes.txt");
+
+    odin.click(230.0, 20.0);
+    std::thread::sleep(Duration::from_millis(400));
+    odin.until("the list of the page opens", |state| state["control"] == true && state["page_focus"] == true);
+    odin.key("Escape");
+    odin.until("the list closes", |state| state["control"] == false && state["page_focus"] == true);
+    odin.click(230.0, 120.0);
+    odin.until("the choice of a colour opens", |state| state["control"] == true);
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(odin.state()["control"], true);
+    odin.key("Escape");
+    odin.until("the choice of a colour closes", |state| state["control"] == false);
+
+    odin.click(50.0, 240.0);
+    odin.until("the page fills the screen", |state| state["full"] == true);
+    odin.key("Escape");
+    odin.until("the page leaves the full screen", |state| state["full"] == false);
+    odin.quit();
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn pages_cannot_do_what_nobody_asked_for() {
+    let site = serve();
+    let folder = profile("rules");
+    let mut odin = Odin::start(&folder);
+    odin.ask(json!({ "do": "open", "text": format!("{site}/uninvited") }));
+    odin.until("the page opens", title_is("Uninvited"));
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(count(&odin.state()), 1);
+
+    odin.ask(json!({ "do": "open", "text": format!("{site}/thief") }));
+    odin.until("the page opens", title_is("Thief"));
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(shown(&odin.state())["committed"], format!("{site}/thief"));
+
+    let named = site.replace("http://", "http://raven:secret@");
+    odin.ask(json!({ "do": "open", "text": format!("{named}/second") }));
+    let state = odin.until("the page opens", title_is("Second page"));
+    assert_eq!(state["address"], format!("{site}/second"));
+
+    let file = folder.join("local.html");
+    std::fs::write(&file, "<!doctype html><title>Local file</title>").unwrap();
+    odin.ask(json!({ "do": "open", "text": file }));
+    odin.until("a file of the user opens", title_is("Local file"));
+
+    let second = Command::new(env!("CARGO_BIN_EXE_odin")).arg(format!("{site}/third")).env("ODIN_PROFILE", &folder).status().unwrap();
+    assert!(second.success());
+    let state = odin.until("the second start hands its address over", title_is("Third page"));
+    assert_eq!(count(&state), 2);
+    odin.quit();
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_page_that_never_answers_stops_nobody() {
+    let site = serve();
+    let folder = profile("slow");
+    let mut odin = Odin::start(&folder);
+    odin.ask(json!({ "do": "open", "text": format!("{site}/runaway") }));
+    odin.until("the page opens", title_is("Runaway"));
+    std::thread::sleep(Duration::from_millis(700));
+    odin.ask(json!({ "do": "open", "text": format!("{site}/second") }));
+    odin.until("another page opens while the first one hangs", title_is("Second page"));
+
+    odin.ask(json!({ "do": "open", "text": format!("{site}/slow") }));
+    std::thread::sleep(Duration::from_millis(400));
+    odin.key("Escape");
+    let state = odin.state();
+    assert_eq!(state["address"], format!("{site}/second"));
+    std::thread::sleep(Duration::from_secs(3));
+    let state = odin.until("a stopped page does not come back", title_is("Second page"));
+    assert_eq!(shown(&state)["committed"], format!("{site}/second"));
+
+    odin.ask(json!({ "do": "open", "text": format!("{site}/heavy") }));
+    odin.until("a page shows before all of it is there", |state| shown(state)["title"] == "Heavy page" && shown(state)["loading"] == true);
+    odin.key("alt+ArrowLeft");
+    odin.until("the way back does not wait for the heavy page", title_is("Second page"));
+
+    odin.ask(json!({ "do": "open", "text": format!("{site}/drawing") }));
+    odin.until("a page draws with WebGL", title_is("Drawn"));
+    odin.quit();
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn odin_closes_while_a_page_keeps_drawing() {
+    let site = serve();
+    for round in 0..4 {
+        let folder = profile("closing");
+        let mut odin = Odin::start(&folder);
+        odin.ask(json!({ "do": "open", "text": format!("{site}/restless") }));
+        odin.until("the page opens", title_is("Restless"));
+        std::thread::sleep(Duration::from_millis(500));
+        odin.quit();
+        let cookies = std::fs::read_to_string(folder.join("gungnir").join("cookie_jar.json")).unwrap_or_default();
+        assert!(cookies.contains("HUGINN"), "round {round}: the cookies were not kept");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}
+
+fn end_the_oldest_page_of(odin: &Odin) -> bool {
+    let order = format!(
+        "Get-CimInstance Win32_Process -Filter \"ParentProcessId={} and Name='odin.exe'\" | Sort-Object CreationDate | Select-Object -First 1 | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force; 'ended' }}",
+        odin.child.id()
+    );
+    let output = Command::new("powershell").args(["-NoProfile", "-Command", &order]).output().unwrap();
+    String::from_utf8_lossy(&output.stdout).contains("ended")
+}
+
+#[test]
+fn a_dead_page_takes_nothing_else_with_it() {
+    let site = serve();
+    let folder = profile("dead");
+    let mut odin = Odin::start(&folder);
+    odin.ask(json!({ "do": "open", "text": format!("{site}/keeper") }));
+    odin.until("the page opens", title_is("Keeper"));
+    assert!(end_the_oldest_page_of(&odin));
+    odin.until("Odin notices that the page is gone", |state| shown(state)["crashed"].is_string());
+
+    odin.ask(json!({ "do": "open", "text": format!("{site}/second") }));
+    odin.until("the tab can be used again", title_is("Second page"));
+    odin.quit();
+    let cookies = std::fs::read_to_string(folder.join("gungnir").join("cookie_jar.json")).unwrap();
+    assert!(cookies.contains("MIMISBRUNNR"));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_dead_page_of_the_history_does_not_touch_the_page_in_front() {
+    let site = serve();
+    let other = site.replace("127.0.0.1", "localhost");
+    let folder = profile("history");
+    let mut odin = Odin::start(&folder);
+    odin.ask(json!({ "do": "open", "text": format!("{site}/keeper") }));
+    odin.until("the first page opens", title_is("Keeper"));
+    odin.script("window.kept='first'");
+    odin.ask(json!({ "do": "open", "text": format!("{other}/second") }));
+    odin.until("the second page opens", title_is("Second page"));
+    odin.script("window.kept='second'");
+
+    assert!(end_the_oldest_page_of(&odin));
+    std::thread::sleep(Duration::from_secs(1));
+    let state = odin.until("the page in front stays", title_is("Second page"));
+    assert!(shown(&state)["crashed"].is_null());
+    assert!(odin.script("window.kept").contains("second"));
+
+    odin.key("alt+ArrowLeft");
+    odin.until("the lost page loads again", title_is("Keeper"));
+    odin.until_script("String(window.kept)", "undefined");
+    odin.quit();
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn what_a_killed_private_window_leaves_is_swept() {
+    let site = serve();
+    let folder = profile("swept");
+    let temp = folder.join("temp");
+    std::fs::create_dir_all(&temp).unwrap();
+    let mut odin = Odin::start_with(&folder, &["--private"], &[("TEMP", &temp), ("TMP", &temp)]);
+    odin.ask(json!({ "do": "open", "text": format!("{site}/keeper") }));
+    odin.until("the page opens", title_is("Keeper"));
+    assert_eq!(std::fs::read_dir(&temp).unwrap().count(), 1);
+    drop(odin);
+    assert_eq!(std::fs::read_dir(&temp).unwrap().count(), 1);
+
+    let swept = Command::new(env!("CARGO_BIN_EXE_odin")).arg("--sweep").env("TEMP", &temp).env("TMP", &temp).status().unwrap();
+    assert!(swept.success());
+    assert_eq!(std::fs::read_dir(&temp).unwrap().count(), 0);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+fn files_with(folder: &Path, word: &str, found: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(folder).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            files_with(&path, word, found);
+        } else if std::fs::read(&path).is_ok_and(|bytes| bytes.windows(word.len()).any(|part| part == word.as_bytes())) {
+            found.push(path);
+        }
+    }
+}
+
+#[test]
+fn a_private_window_leaves_nothing_behind() {
+    let site = serve();
+    let folder = profile("private");
+    let temp = folder.join("temp");
+    std::fs::create_dir_all(&temp).unwrap();
+    let mut odin = Odin::start_with(&folder, &["--private"], &[("TEMP", &temp), ("TMP", &temp)]);
+    odin.ask(json!({ "do": "open", "text": format!("{site}/keeper") }));
+    odin.until("the page opens", title_is("Keeper"));
+    assert!(odin.script("document.cookie+localStorage.rune").contains("MIMISBRUNNR"));
+    odin.quit();
+    let mut found = Vec::new();
+    files_with(&folder, "MIMISBRUNNR", &mut found);
+    files_with(&folder, site.trim_start_matches("http://"), &mut found);
+    assert!(found.is_empty(), "{found:?}");
+    let left: Vec<_> = std::fs::read_dir(&temp).unwrap().flatten().map(|entry| entry.path()).collect();
+    assert!(left.is_empty(), "{left:?}");
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+fn on_chromium(title: &'static str) -> impl Fn(&Value) -> bool {
+    move |state| shown(state)["engine"] == "chromium" && state["picture"] == true && title_is(title)(state)
+}
+
+fn end_chromium_of(odin: &Odin) {
+    let filter = format!("ParentProcessId={} AND Name='odin-fallback.exe'", odin.child.id());
+    let order = format!("Get-CimInstance Win32_Process -Filter \"{filter}\" | ForEach-Object {{ Stop-Process -Force -Id $_.ProcessId }}");
+    assert!(Command::new("powershell").args(["-NoProfile", "-Command", &order]).status().unwrap().success());
+}
+
+#[test]
+fn chromium_shows_the_sites_it_was_chosen_for() {
+    let site = serve();
+    let other = site.replace("127.0.0.1", "localhost");
+    let folder = profile("chromium");
+    let mut odin = Odin::start_with(&folder, &[], &[("ODIN_FALLBACK_REST", Path::new("1"))]);
+    odin.ask(json!({ "do": "set", "settings": { "engines": { "localhost": "chromium" } } }));
+    odin.ask(json!({ "do": "open", "text": site }));
+    let state = odin.until("Gungnir opens a page", title_is("First page"));
+    assert_eq!(shown(&state)["engine"], "gungnir");
+    assert_eq!(state["chromium"], false);
+
+    odin.ask(json!({ "do": "open", "text": format!("{other}/mouse") }));
+    odin.until("Chromium opens a page", on_chromium("Mouse"));
+    std::thread::sleep(Duration::from_millis(1200));
+    let area = odin.state()["area"].clone();
+    let (x, y) = (area[0].as_f64().unwrap() + 50.0, area[1].as_f64().unwrap() + 40.0);
+    odin.ask(json!({ "do": "click", "x": x, "y": y, "right": true }));
+    odin.until("the menu opens", |state| state["control"] == true);
+    odin.key("Escape");
+    odin.until("the menu closes", |state| state["control"] == false);
+    odin.click(60.0, 40.0);
+    odin.until_page("log.join()", "down0,up0");
+    let file = folder.join("runes.txt");
+    std::fs::write(&file, "ansuz").unwrap();
+    odin.ask(json!({ "do": "files", "paths": [file] }));
+    odin.click(30.0, 110.0);
+    odin.until_page("file.files.length?file.files[0].name:''", "runes.txt");
+    odin.click(50.0, 240.0);
+    odin.until("the page fills the screen", |state| state["full"] == true);
+    odin.key("Escape");
+    odin.until("the page leaves the full screen", |state| state["full"] == false);
+
+    odin.key("alt+ArrowLeft");
+    let state = odin.until("back crosses the engines", title_is("First page"));
+    assert_eq!(shown(&state)["engine"], "gungnir");
+    odin.until("Chromium rests", |state| state["chromium"] == false);
+    odin.key("alt+ArrowRight");
+    odin.until("forward crosses the engines", on_chromium("Mouse"));
+
+    odin.ask(json!({ "do": "open", "text": format!("{other}/ask") }));
+    odin.until("the page asks", |state| state["control"] == true);
+    odin.key("Escape");
+    odin.until("the question is answered", title_is("no"));
+
+    end_chromium_of(&odin);
+    odin.until("the end of Chromium is told", |state| shown(state)["crashed"] == "Chromium stopped");
+    odin.ask(json!({ "do": "open", "text": format!("{other}/second") }));
+    odin.until("Chromium starts again", on_chromium("Second page"));
+    odin.ask(json!({ "do": "open", "text": "http://localhost:1/" }));
+    odin.until("a site that is not there is explained", |state| shown(state)["crashed"].as_str().is_some_and(|text| text.contains("ERR_")));
+    odin.quit();
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_missing_chromium_is_explained() {
+    let site = serve();
+    let folder = profile("missing");
+    let mut odin = Odin::start_with(&folder, &[], &[("ODIN_FALLBACK", Path::new("C:/nowhere/odin-fallback.exe"))]);
+    odin.ask(json!({ "do": "set", "settings": { "engines": { "localhost": "chromium" } } }));
+    odin.ask(json!({ "do": "open", "text": format!("{}/second", site.replace("127.0.0.1", "localhost")) }));
+    odin.until("the missing part is told", |state| shown(state)["crashed"].as_str().is_some_and(|text| text.contains("no Chromium")));
+    odin.ask(json!({ "do": "open", "text": format!("{site}/second") }));
+    odin.until("other sites work", title_is("Second page"));
+    odin.quit();
+}
+
+#[test]
+fn workspaces_and_panels_stand_beside_the_page() {
+    let site = serve();
+    let folder = profile("beside");
+    let mut odin = Odin::start(&folder);
+    odin.ask(json!({ "do": "resize", "width": 1360, "height": 860 }));
+    odin.ask(json!({ "do": "set", "settings": { "panels": [{ "id": "own", "name": "Runes", "url": format!("{site}/second"), "icon": null }] } }));
+    odin.ask(json!({ "do": "open", "text": site }));
+    odin.until("the page opens", title_is("First page"));
+
+    odin.ask(json!({ "do": "click", "x": 25, "y": 187 }));
+    let state = odin.until("the panel shows its site", |state| {
+        state["panel"].is_string() && state["tabs"][1]["title"] == "Second page" && state["tabs"][1]["loading"] == false
+    });
+    assert_eq!(state["tabs"][1]["aside"], true);
+    assert_eq!(state["active"], 0);
+    assert!(state["aside_area"][2].as_f64() < state["area"][0].as_f64());
+    odin.ask(json!({ "do": "click", "x": 25, "y": 187 }));
+    let state = odin.until("the panel closes", |state| state["panel"].is_null());
+    assert_eq!(count(&state), 2);
+
+    odin.ask(json!({ "do": "run", "command": "pinTab" }));
+    let state = odin.until("the tab is pinned", |state| shown(state)["pinned"] == true);
+    assert_eq!(state["active"], 0);
+    odin.ask(json!({ "do": "run", "command": "nextWorkspace" }));
+    let state = odin.until("the other workspace opens", |state| state["workspace"] == 2);
+    assert_eq!(shown(&state)["workspace"], 2);
+    odin.ask(json!({ "do": "run", "command": "closeTab" }));
+    let state = odin.state();
+    assert_eq!(shown(&state)["workspace"], 2, "the last tab of a workspace is followed by a new one: {state}");
+    odin.ask(json!({ "do": "run", "command": "previousWorkspace" }));
+    odin.until("the first workspace comes back", |state| state["workspace"] == 1 && shown(state)["pinned"] == true);
+    odin.quit();
+
+    let mut odin = Odin::start(&folder);
+    let state = odin.state();
+    assert_eq!(state["workspace"], 1);
+    assert_eq!(state["tabs"].as_array().unwrap().iter().filter(|tab| tab["pinned"] == true).count(), 1);
+    assert!(state["tabs"].as_array().unwrap().iter().all(|tab| tab["aside"] == false));
+    odin.quit();
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn words_are_found_in_a_page() {
+    let site = serve();
+    let folder = profile("find");
+    let mut odin = Odin::start(&folder);
+    odin.ask(json!({ "do": "open", "text": format!("{site}/words") }));
+    odin.until("the page opens", title_is("Words"));
+    odin.key("ctrl+KeyF");
+    odin.until("the search opens", |state| state["find"]["open"] == true);
+    odin.ask(json!({ "do": "type", "text": "rune" }));
+    odin.until("the words are counted", |state| state["find"]["total"] == 3 && state["find"]["current"] == 1);
+    odin.key("Enter");
+    odin.until("the next one is chosen", |state| state["find"]["current"] == 2);
+    odin.key("Escape");
+    odin.until("the search closes", |state| state["find"]["open"] == false && state["page_focus"] == true);
+    odin.quit();
+    std::fs::remove_dir_all(folder).unwrap();
+}

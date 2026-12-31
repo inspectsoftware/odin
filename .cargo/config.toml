@@ -1,0 +1,5 @@
+[build]
+target-dir = "C:/odin-build/target"
+
+[alias]
+xtask = "run --quiet -p xtask --"
