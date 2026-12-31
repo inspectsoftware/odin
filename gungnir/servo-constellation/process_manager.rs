@@ -11,6 +11,8 @@ use servo_base::generic_channel::SendError;
 use servo_base::id::ScriptEventLoopId;
 
 pub enum Process {
+    #[cfg(windows)]
+    Contained(crate::container::Contained),
     Unsandboxed(Child),
     Sandboxed(u32),
 }
@@ -18,6 +20,8 @@ pub enum Process {
 impl Process {
     fn pid(&self) -> u32 {
         match self {
+            #[cfg(windows)]
+            Self::Contained(contained) => contained.pid(),
             Self::Unsandboxed(child) => child.id(),
             Self::Sandboxed(pid) => *pid,
         }
@@ -25,6 +29,8 @@ impl Process {
 
     fn wait(&mut self) -> Option<ExitStatus> {
         match self {
+            #[cfg(windows)]
+            Self::Contained(contained) => contained.wait().ok(),
             Self::Unsandboxed(child) => child.wait().ok(),
             Self::Sandboxed(_pid) => {
                 // TODO: use nix::waitpid() on supported platforms.

@@ -23,6 +23,7 @@ mod panels;
 mod player;
 mod popout;
 mod prefs;
+mod probe;
 mod ravens;
 mod remote;
 mod route;
@@ -71,9 +72,18 @@ fn main() -> ExitCode {
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--content-process" => {
+                probe::run();
                 if let Some(token) = arguments.next() {
                     servo::run_content_process(token);
                 }
+                return ExitCode::SUCCESS;
+            }
+            "--probe" => {
+                probe::run();
+                return ExitCode::SUCCESS;
+            }
+            "--forget-containers" => {
+                servo_constellation::forget_containers();
                 return ExitCode::SUCCESS;
             }
             "--sweep" => {

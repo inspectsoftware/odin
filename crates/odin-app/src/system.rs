@@ -179,6 +179,7 @@ fn sweep_in(base: &Path) {
 }
 
 pub fn sweep() {
+    servo_constellation::forget_containers();
     sweep_in(temp());
 }
 

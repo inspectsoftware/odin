@@ -2525,7 +2525,7 @@ impl Browser {
                     "page_focus": self.page_focus, "language": odin_lang::language(), "frames": self.frames,
                     "suggestions": self.suggestions.len(), "control": self.control.is_some(), "chromium": self.chromium.is_some(), "picture": !self.shown_pictures.is_empty(), "status": self.status,
                     "full": self.full(), "editing": self.editing_address, "pressed": self.pressed.len(), "trouble": self.trouble.is_some(), "toast": self.toast.as_ref().map(|(text, _)| text),
-                    "mark": self.ravens.lock().expect("the mark is whole").facts(), "dials": self.settings.dials.iter().map(|dial| &dial.name).collect::<Vec<_>>(), "engine": self.settings.engine,
+                    "animations": system::animations(), "mark": self.ravens.lock().expect("the mark is whole").facts(), "dials": self.settings.dials.iter().map(|dial| &dial.name).collect::<Vec<_>>(), "engine": self.settings.engine,
                     "area": [self.page_area.min.x, self.page_area.min.y, self.page_area.max.x, self.page_area.max.y],
                     "aside_area": self.aside.as_ref().map(|_| [self.aside_area.min.x, self.aside_area.min.y, self.aside_area.max.x, self.aside_area.max.y]),
                     "workspace": self.workspaces.current(), "workspaces": self.workspaces.list(), "find": self.find.facts(), "tiles": self.tiles.iter().map(|at| [at.x, at.y]).collect::<Vec<_>>(), "panel": self.aside.as_ref().map(|aside| format!("{aside:?}")), "sidebar": self.worn.look.sidebar_visible,

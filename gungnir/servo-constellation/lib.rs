@@ -13,6 +13,9 @@ mod broadcastchannel;
 mod browsingcontext;
 mod constellation;
 mod constellation_webview;
+#[cfg(all(feature = "multiprocess", windows))]
+#[allow(unsafe_code)]
+mod container;
 mod embedder;
 mod event_loop;
 mod logging;
@@ -26,6 +29,8 @@ mod serviceworker;
 mod session_history;
 
 pub use crate::constellation::{Constellation, InitialConstellationState};
+#[cfg(all(feature = "multiprocess", windows))]
+pub use crate::container::forget_all as forget_containers;
 pub use crate::embedder::ConstellationToEmbedderMsg;
 pub use crate::event_loop::EventLoop;
 #[cfg(feature = "multiprocess")]

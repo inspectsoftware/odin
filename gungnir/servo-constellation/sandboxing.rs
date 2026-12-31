@@ -2,8 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+#[cfg(not(target_os = "windows"))]
 use std::ffi::OsStr;
-use std::{env, process};
+#[cfg(not(target_os = "windows"))]
+use std::env;
+use std::process;
 
 #[cfg(any(
     target_os = "macos",
@@ -143,8 +146,21 @@ pub fn content_process_sandbox_profile() {
     process::exit(1);
 }
 
+#[cfg(target_os = "windows")]
+pub fn spawn_multiprocess(
+    content: UnprivilegedContent,
+) -> Result<crate::process_manager::Process, ipc_channel::IpcError> {
+    use ipc_channel::ipc::{IpcOneShotServer, IpcSender};
+
+    let (server, name) = IpcOneShotServer::<IpcSender<UnprivilegedContent>>::new()?;
+    let contained = crate::container::Contained::start(&name)?;
+    let (_receiver, sender) = server.accept()?;
+    sender.send(content)?;
+
+    Ok(crate::process_manager::Process::Contained(contained))
+}
+
 #[cfg(any(
-    target_os = "windows",
     target_os = "android",
     target_env = "ohos",
     target_arch = "arm",
@@ -255,6 +271,7 @@ pub fn spawn_multiprocess(_content: UnprivilegedContent) -> Result<Process, Erro
     process::exit(1);
 }
 
+#[cfg(not(target_os = "windows"))]
 fn setup_common<C: CommandMethods>(command: &mut C, token: String) {
     C::arg(command, "--content-process");
     C::arg(command, token);
@@ -269,6 +286,7 @@ fn setup_common<C: CommandMethods>(command: &mut C, token: String) {
 }
 
 /// A trait to unify commands launched as multiprocess with or without a sandbox.
+#[cfg(not(target_os = "windows"))]
 trait CommandMethods {
     /// A command line argument.
     fn arg<T>(&mut self, arg: T)
@@ -282,6 +300,7 @@ trait CommandMethods {
         U: AsRef<OsStr>;
 }
 
+#[cfg(not(target_os = "windows"))]
 impl CommandMethods for process::Command {
     fn arg<T>(&mut self, arg: T)
     where

@@ -5254,6 +5254,7 @@ dependencies = [
  "serde_json",
  "servo",
  "servo-base",
+ "servo-constellation",
  "sys-locale",
  "ureq",
  "url",
@@ -7323,6 +7324,7 @@ dependencies = [
  "servo-url",
  "servo-webxr-api",
  "stylo",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

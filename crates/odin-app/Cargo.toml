@@ -35,6 +35,7 @@ serde.workspace = true
 serde_json.workspace = true
 servo.workspace = true
 servo-base.workspace = true
+servo-constellation.workspace = true
 sys-locale.workspace = true
 ureq = { version = "3", default-features = false, features = ["platform-verifier", "rustls-no-provider", "win-system-proxy"] }
 url.workspace = true

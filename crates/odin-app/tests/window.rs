@@ -278,7 +278,7 @@ fn the_start_page_can_be_arranged() {
     let folder = profile("start");
     let mut odin = Odin::start(&folder);
     odin.ask(json!({ "do": "resize", "width": 1360, "height": 860 }));
-    odin.until("the stars come together", |state| state["mark"]["pictures"].as_u64() > Some(20) && state["mark"]["arriving"] == false);
+    odin.until("the stars come together", |state| state["mark"]["pictures"].as_u64() > Some(if state["animations"] == true { 20 } else { 0 }) && state["mark"]["arriving"] == false);
     assert_eq!(odin.state()["mark"]["failed"], false);
 
     let tile = |state: &Value, index: usize| state["tiles"][index].clone();
@@ -483,6 +483,45 @@ fn a_dead_page_of_the_history_does_not_touch_the_page_in_front() {
     odin.key("alt+ArrowLeft");
     odin.until("the lost page loads again", title_is("Keeper"));
     odin.until_script("String(window.kept)", "undefined");
+    odin.quit();
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+const PROBED: usize = 8;
+
+fn allowed(report: &Path) -> Vec<String> {
+    let report: serde_json::Map<String, Value> = serde_json::from_slice(&std::fs::read(report).unwrap()).unwrap();
+    assert_eq!(report.len(), PROBED);
+    report.into_iter().filter(|(_, done)| done == true).map(|(name, _)| name).collect()
+}
+
+fn containers_of_pages() -> Vec<PathBuf> {
+    let packages = Path::new(&std::env::var_os("LOCALAPPDATA").unwrap()).join("Packages");
+    let is_page = |path: &PathBuf| path.file_name().is_some_and(|name| name.to_string_lossy().to_lowercase().starts_with("odin.page."));
+    std::fs::read_dir(packages).unwrap().flatten().map(|entry| entry.path()).filter(is_page).collect()
+}
+
+#[test]
+fn a_page_process_reaches_nothing_of_the_user() {
+    let site = serve();
+    let folder = profile("probe");
+    let secret = folder.join("secret.txt");
+    std::fs::write(&secret, "secret").unwrap();
+    let targets = json!({ "file": secret, "address": site.trim_start_matches("http://"), "process": std::process::id() }).to_string();
+    let targets = Path::new(&targets);
+
+    let free = Command::new(env!("CARGO_BIN_EXE_odin")).arg("--probe").env("ODIN_TEST", "1").env("ODIN_PROBE", targets).env("TMP", &folder).status();
+    assert!(free.unwrap().success());
+    assert_eq!(allowed(&folder.join("odin-probe.json")).len(), PROBED);
+
+    let mut odin = Odin::start_with(&folder, &[], &[("ODIN_PROBE", targets)]);
+    odin.ask(json!({ "do": "open", "text": format!("{site}/second") }));
+    odin.until("the page opens", title_is("Second page"));
+    let reports: Vec<PathBuf> = containers_of_pages().iter().map(|container| container.join("AC/Temp/odin-probe.json")).filter(|report| report.exists()).collect();
+    assert!(!reports.is_empty());
+    for report in reports {
+        assert_eq!(allowed(&report), Vec::<String>::new());
+    }
     odin.quit();
     std::fs::remove_dir_all(folder).unwrap();
 }

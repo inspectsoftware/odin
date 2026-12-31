@@ -131,6 +131,8 @@ mod tests {
     use std::io::Write;
 
     fn downloaded(path: &Path, time: i64) -> DownloadedFile {
+        let an_hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        OpenOptions::new().write(true).open(path).unwrap().set_modified(an_hour_ago).unwrap();
         let bytes = std::fs::metadata(path).unwrap().len();
         DownloadedFile { id: time.to_string(), path: path.to_owned(), stamp: stamp_of(path).unwrap(), time, bytes }
     }

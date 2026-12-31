@@ -20,6 +20,8 @@ const ENERGY_NUMBERS: usize = 34;
 const ENERGY_NETWORK: usize = 11;
 const LONGEST_PATH: usize = 32_768;
 const MOST_CONFIRMED: usize = 4096;
+const MANAGED_BY_WINDOWS: PROCESS_POWER_THROTTLING_STATE =
+    PROCESS_POWER_THROTTLING_STATE { Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION, ControlMask: 0, StateMask: 0 };
 
 pub(crate) fn number(time: FILETIME) -> u64 {
     u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime)
@@ -234,7 +236,7 @@ impl Eased {
 
 fn ease(pid: u32) -> Option<Before> {
     let process = Process::open(pid, PROCESS_SET_INFORMATION)?;
-    let before = Before { priority: process.priority()?, power: process.power()?, process };
+    let before = Before { priority: process.priority()?, power: process.power().unwrap_or(MANAGED_BY_WINDOWS), process };
     before.process.set_power(&PROCESS_POWER_THROTTLING_STATE {
         Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
         ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
@@ -371,11 +373,11 @@ pub(crate) mod tests {
         let child = Helper::start("sleep");
         let look = || {
             let process = Process::open(child.pid(), 0).unwrap();
-            (process.priority().unwrap(), process.power().unwrap().StateMask)
+            (process.priority().unwrap(), process.power().map(|power| power.StateMask))
         };
         let before = look();
         let eased = Eased::new(&[child.pid(), u32::MAX]);
-        assert_eq!(look().1, PROCESS_POWER_THROTTLING_EXECUTION_SPEED);
+        assert_eq!(look().1, before.1.map(|_| PROCESS_POWER_THROTTLING_EXECUTION_SPEED));
         assert_ne!(look().0, windows_sys::Win32::System::Threading::NORMAL_PRIORITY_CLASS);
         drop(eased);
         assert_eq!(look(), before);

@@ -20,7 +20,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-MinVersion=10.0
+MinVersion=10.0.17763
 SetupIconFile=..\crates\odin-app\assets\odin.ico
 UninstallDisplayIcon={app}\{#Program}
 UninstallDisplayName=Odin
@@ -86,6 +86,9 @@ Name: "{autodesktop}\Odin"; Filename: "{app}\{#Program}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#Program}"; Description: "{cm:LaunchProgram,Odin}"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+Filename: "{app}\{#Program}"; Parameters: "--forget-containers"; RunOnceId: "ForgetContainers"; Flags: runhidden waituntilterminated
 
 [Code]
 function IsRunning(): Boolean;
