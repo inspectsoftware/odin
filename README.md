@@ -6,7 +6,7 @@ The browser built for those who want a safe internet.
 
 Odin is a free, open-source desktop browser for Windows. The goal is a browser on **Gungnir**, its own web engine written in Rust, with a sandbox on every site, the same fingerprint for every user, and deep customization of its own interface.
 
-**Status:** early development. The browser itself is there, and the pages of its engine run in a sandbox; the fingerprint protection is missing. There are no builds to download yet. What comes next is in [docs/next.md](docs/next.md).
+**Status:** early development. The browser itself is there, and the pages of its engine run in a sandbox; the fingerprint protection is missing. The [latest release](https://github.com/inspectsoftware/odin/releases/latest) has an installer for Windows 10 (1809 or later) and 11, 64-bit; it is not code-signed yet, so SmartScreen warns about it. What comes next is in [docs/next.md](docs/next.md).
 
 What works today:
 
