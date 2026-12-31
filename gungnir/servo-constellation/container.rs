@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, c_void};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -29,6 +30,10 @@ use windows_sys::Win32::Security::{
     EqualSid, FreeSid, GetAce, NO_INHERITANCE, PSID, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES,
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_EXECUTE, FILE_GENERIC_READ};
+use windows_sys::Win32::System::Registry::{
+    HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW,
+    RegOpenKeyExW,
+};
 use windows_sys::Win32::System::Threading::{
     CreateMutexW, CreateProcessW, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
     GetExitCodeProcess, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
@@ -40,6 +45,8 @@ use windows_sys::Win32::System::Threading::{
 
 const PREFIX: &str = "Odin.Page.";
 const MOST_CONTAINERS: u32 = 4096;
+const CONTAINERS: &str = "Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
+const LONGEST_KEY: usize = 256;
 const PROGRAM_FILES: &str = "odinProgramFiles";
 const NEEDED_BY_WINSOCK: &str = "registryRead";
 const READ_AND_EXECUTE: u32 = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
@@ -282,19 +289,71 @@ fn take(name: &str) -> io::Result<Option<OwnedHandle>> {
     Ok((!known).then_some(handle))
 }
 
-/// Delete every container for pages that no running process uses.
-pub fn forget_all() {
+fn known_to_windows() -> Vec<String> {
+    let mut key = null_mut();
+    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, wide(CONTAINERS).as_ptr(), 0, KEY_READ, &mut key) } != 0 {
+        return Vec::new();
+    }
+    let names = (0..)
+        .map_while(|index| {
+            let mut identity = [0; LONGEST_KEY];
+            let mut length = LONGEST_KEY as u32;
+            let result = unsafe {
+                RegEnumKeyExW(
+                    key,
+                    index,
+                    identity.as_mut_ptr(),
+                    &mut length,
+                    null(),
+                    null_mut(),
+                    null_mut(),
+                    null_mut(),
+                )
+            };
+            (result == 0).then_some(identity)
+        })
+        .filter_map(|identity| {
+            let mut name = [0u16; LONGEST_KEY];
+            let mut size = mem::size_of_val(&name) as u32;
+            let result = unsafe {
+                RegGetValueW(
+                    key,
+                    identity.as_ptr(),
+                    wide("Moniker").as_ptr(),
+                    RRF_RT_REG_SZ,
+                    null_mut(),
+                    name.as_mut_ptr().cast(),
+                    &mut size,
+                )
+            };
+            let name = name.split(|unit| *unit == 0).next()?;
+            (result == 0).then(|| String::from_utf16_lossy(name))
+        })
+        .collect();
+    unsafe { RegCloseKey(key) };
+    names
+}
+
+fn with_a_folder() -> Vec<String> {
     let folder = env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("Packages"));
     let entries = folder.and_then(|folder| fs::read_dir(folder).ok());
-    for entry in entries.into_iter().flatten().flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let number = name
-            .get(..PREFIX.len())
-            .filter(|start| start.eq_ignore_ascii_case(PREFIX))
-            .and_then(|_| name[PREFIX.len()..].parse::<u32>().ok());
-        let Some(number) = number else {
-            continue;
-        };
+    let names = entries.into_iter().flatten().flatten().map(|entry| entry.file_name());
+    names.map(|name| name.to_string_lossy().into_owned()).collect()
+}
+
+fn number_of(container: &str) -> Option<u32> {
+    let start = container.get(..PREFIX.len())?;
+    let number = container[PREFIX.len()..].parse().ok()?;
+    start.eq_ignore_ascii_case(PREFIX).then_some(number)
+}
+
+/// Delete every container for pages that no running process uses.
+/// Windows makes the registry entry and the folder one after the other, so a browser that was
+/// killed in between leaves only one of them.
+pub fn forget_all() {
+    let found = known_to_windows().into_iter().chain(with_a_folder());
+    let numbers: BTreeSet<u32> = found.filter_map(|name| number_of(&name)).collect();
+    for number in numbers {
         let name = format!("{PREFIX}{number}");
         if let Ok(Some(_taken)) = take(&name) {
             unsafe { DeleteAppContainerProfile(wide(&name).as_ptr()) };

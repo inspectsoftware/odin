@@ -7,6 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use windows_sys::Win32::Security::FreeSid;
+use windows_sys::Win32::Security::Isolation::CreateAppContainerProfile;
 
 const FIRST: &str = "<!doctype html><title>First page</title><style>body{margin:0;background:#246}a{position:absolute;left:0;top:0;width:200px;height:100px;background:#fc0}
 input{position:absolute;left:0;top:120px;width:300px;height:40px}#blank{left:220px}</style><a href=/second>second</a><a id=blank href=/third target=_blank>third</a><input id=field>
@@ -612,6 +614,32 @@ fn containers_of_pages() -> Vec<PathBuf> {
     let packages = Path::new(&std::env::var_os("LOCALAPPDATA").unwrap()).join("Packages");
     let is_page = |path: &PathBuf| path.file_name().is_some_and(|name| name.to_string_lossy().to_lowercase().starts_with("odin.page."));
     std::fs::read_dir(packages).unwrap().flatten().map(|entry| entry.path()).filter(is_page).collect()
+}
+
+fn make_container(name: &str) -> i32 {
+    let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let mut identity = std::ptr::null_mut();
+    unsafe {
+        let result = CreateAppContainerProfile(name.as_ptr(), name.as_ptr(), name.as_ptr(), std::ptr::null(), 0, &mut identity);
+        FreeSid(identity);
+        result
+    }
+}
+
+fn forget_containers() {
+    assert!(Command::new(env!("CARGO_BIN_EXE_odin")).arg("--forget-containers").status().unwrap().success());
+}
+
+#[test]
+fn a_container_that_lost_its_folder_is_forgotten() {
+    let name = "Odin.Page.4000";
+    assert_eq!(make_container(name), 0);
+    let folder = Path::new(&std::env::var_os("LOCALAPPDATA").unwrap()).join("Packages/odin.page.4000");
+    std::fs::remove_dir_all(&folder).unwrap();
+    forget_containers();
+    assert_eq!(make_container(name), 0);
+    forget_containers();
+    assert!(!folder.exists());
 }
 
 #[test]
