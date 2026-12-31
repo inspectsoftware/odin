@@ -37,11 +37,11 @@ Measured on this PC with a small program (Windows 10 19044):
 | Win32k lockdown | `user32.dll` can't load, so `odin.exe` can't start |
 
 ## Session Skills
-Status: undecided. Keep the skills below out of commits until the user decides.
+Status: kept in this project, in `.claude/skills/`, not committed.
 
 | Skill | Path | Use it for |
 |---|---|---|
-| `build-and-check-odin` | `master-plans/2026-12-31-contained-pages-skills/build-and-check-odin/SKILL.md` | building, testing and packing Odin on this PC |
+| `build-and-check-odin` | `.claude/skills/build-and-check-odin/SKILL.md` | building, testing and packing Odin on this PC |
 
 ## Requirements
 
